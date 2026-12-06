@@ -115,9 +115,12 @@
   gap: 8px;
   margin-top: 8px;
 }
-.O {
-  margin-left: auto;
-  --vscode-button-secondaryForeground: var(--vscode-errorForeground);
+.edit-login-trash {
+  align-self: center;
+  margin-top: 16px;
+  --vscode-button-background: #b91c1c;
+  --vscode-button-hoverBackground: #991b1b;
+  --vscode-button-foreground: #fff;
 }
 .V {
   display: flex;

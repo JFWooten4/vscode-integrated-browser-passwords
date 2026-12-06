@@ -25580,7 +25580,7 @@ var we = {
   fieldIconButton: "a",
   fieldActions: "B",
   actions: "j",
-  delete: "O",
+  trashButton: "edit-login-trash",
   passkeyRow: "V",
   passkeyName: "W",
   passkeyDelete: "t",
@@ -25915,17 +25915,15 @@ function lx({ heading: t, initial: e, onSubmit: o, onDelete: i, onCancel: n }) {
             onClick: n,
             children: "Cancel",
           }),
-          i &&
-            (0, D.jsx)(qt, {
-              secondary: !0,
-              type: "button",
-              icon: "trash",
-              className: we.delete,
-              onClick: i,
-              children: "Delete",
-            }),
         ],
       }),
+      i &&
+        (0, D.jsx)(qt, {
+          type: "button",
+          className: we.trashButton,
+          onClick: i,
+          children: "Move to Trash",
+        }),
     ],
   });
 }
@@ -26081,8 +26079,7 @@ function ax({ onAdd: t }) {
       }),
       (0, ya.jsx)("p", {
         className: pu.message,
-        children:
-          "No logins saved yet. Add one here, or sign in to a site in the Integrated Browser and you'll be asked whether to save it.",
+        children: "No logins saved yet.",
       }),
       (0, ya.jsx)(qt, { icon: "add", onClick: t, children: "Add login" }),
     ],
@@ -26148,7 +26145,6 @@ function mu({
   draggable: i,
   indent: n,
   onEdit: l,
-  onTrash: a,
   onOpen: s,
   onCopy: r,
   onDeletePasskey: c,
@@ -26200,8 +26196,10 @@ function mu({
         "aria-expanded": _,
         onClick: () => S((N) => !N),
         onKeyDown: (N) => {
-          (N.key === "Enter" || N.key === " ") &&
-            (N.preventDefault(), S((Xe) => !Xe));
+          if (N.target === N.currentTarget && (N.key === "Enter" || N.key === " ")) {
+            N.preventDefault();
+            S((Xe) => !Xe);
+          }
         },
         children: [
           b && !H
@@ -26253,6 +26251,20 @@ function mu({
                     "aria-hidden": "true",
                   }),
                 }),
+              (0, V.jsx)("button", {
+                className: q.iconButton,
+                type: "button",
+                title: "Edit login",
+                "aria-label": "Edit login",
+                onClick: (event) => {
+                  event.stopPropagation();
+                  l();
+                },
+                children: (0, V.jsx)("span", {
+                  className: "codicon codicon-edit",
+                  "aria-hidden": "true",
+                }),
+              }),
               (0, V.jsx)("button", {
                 className: q.iconButton,
                 type: "button",
@@ -26480,14 +26492,8 @@ function mu({
             (0, V.jsx)(Kn, {}),
             (0, V.jsx)(at, {
               icon: "edit",
-              label: "Edit",
+              label: "Edit Login",
               onClick: () => It(l),
-            }),
-            (0, V.jsx)(at, {
-              icon: "trash",
-              label: "Delete",
-              danger: !0,
-              onClick: () => It(a),
             }),
           ],
         }),
@@ -26695,7 +26701,6 @@ function vu({ node: t, depth: e, context: o }) {
                   draggable: !0,
                   indent: m,
                   onEdit: () => o.onEdit(f),
-                  onTrash: () => o.onTrash(f.id),
                   onOpen: () => f.url && o.onOpen(f.url),
                   onCopy: o.onCopy,
                   onDeletePasskey: (p) => o.onDeletePasskey(f.id, p),
@@ -26778,7 +26783,6 @@ function cx(t) {
       onSetSortDir: b,
       onAdd: w,
       onEdit: B,
-      onTrash: se,
       onOpen: j,
       onCopy: st,
       onDeletePasskey: St,
@@ -26822,7 +26826,6 @@ function cx(t) {
       onDeleteFolder: G,
       onRenameGeneral: zo,
       onEdit: B,
-      onTrash: se,
       onOpen: j,
       onCopy: st,
       onDeletePasskey: St,
@@ -26941,7 +26944,6 @@ function cx(t) {
                             totp: l.filter((xu) => xu.entryId === te.id),
                             now: a,
                             onEdit: () => B(te),
-                            onTrash: () => se(te.id),
                             onOpen: () => te.url && j(te.url),
                             onCopy: st,
                             onDeletePasskey: (xu) => St(te.id, xu),
@@ -27279,7 +27281,6 @@ function mx() {
             onSetSortDir: p,
             onAdd: () => n({ kind: "add" }),
             onEdit: (C) => n({ kind: "edit", entry: C }),
-            onTrash: N,
             onOpen: (C) => $t({ type: "openInBrowser", url: C }),
             onCopy: It,
             onDeletePasskey: (C, G) =>
