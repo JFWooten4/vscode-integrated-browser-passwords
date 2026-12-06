@@ -26433,7 +26433,7 @@ function mu({
           children: [
             (0, V.jsx)(at, {
               icon: "globe",
-              label: "Open Website",
+              label: "Open in the Integrated Browser",
               disabled: !t.url,
               onClick: () => It(s),
             }),
@@ -26745,7 +26745,6 @@ function vu({ node: t, depth: e, context: o }) {
 }
 var gt = {
   list: "le",
-  notice: "ge",
   toolbar: "ve",
   toolButton: "v",
   toolButtonActive: "xe",
@@ -26837,10 +26836,6 @@ function cx(t) {
   return (0, ee.jsxs)("div", {
     className: gt.list,
     children: [
-      (0, ee.jsx)("p", {
-        className: gt.notice,
-        children: "Vault only. Open saved sites in your regular browser.",
-      }),
       e.length === 0
         ? (0, ee.jsx)(ax, { onAdd: w })
         : (0, ee.jsxs)(ee.Fragment, {

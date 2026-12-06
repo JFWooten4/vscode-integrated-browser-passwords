@@ -3170,9 +3170,13 @@ var ae = class o {
         /^[a-z][a-z0-9+.-]*:\/\//i.test(input) ? input : `https://${input}`,
       );
       if (target.protocol !== "https:" && target.protocol !== "http:") return;
-      await l.env.openExternal(l.Uri.parse(target.href));
+      await l.commands.executeCommand("workbench.action.browser.open", {
+        url: target.href,
+      });
     } catch {
-      await l.window.showErrorMessage("Could not open the saved website.");
+      await l.window.showErrorMessage(
+        "Could not open the saved website in the VS Code Integrated Browser.",
+      );
     }
   }
   postMessage(e) {

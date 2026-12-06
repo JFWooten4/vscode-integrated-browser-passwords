@@ -6,6 +6,6 @@ This vault-only edition was reconstructed from the [Integrated Browser Passwords
 
 The editable files in `src` come from the release bundles. The VSIX did not include the original TypeScript, source maps, or Git history. The JavaScript still includes bundled dependencies and some shortened identifiers inherited from the release.
 
-This build retains the encrypted vault, login sidebar, TOTP display, import and export, trash, and backups. It removes browser autofill and passkey ceremonies, blocks remote vault icons, and opens saved HTTP and HTTPS sites in the system browser. It does not request proposed APIs. Its extension ID and settings keys are separate from the upstream install.
+This build retains the encrypted vault, login sidebar, TOTP display, import and export, trash, and backups. It removes browser autofill and passkey ceremonies, blocks remote vault icons, and opens saved HTTP and HTTPS sites in the VS Code Integrated Browser. It does not request proposed APIs. Its extension ID and settings keys are separate from the upstream install.
 
 Run `npm run check` to check syntax and exercise activation and the vault with synthetic data. Run `npm run package` to produce a local VSIX. The checks run with a mocked VS Code API and do not access installed vaults. This reconstruction has not had a full security audit.

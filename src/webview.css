@@ -443,21 +443,7 @@
   flex: 1;
   min-height: 0;
 }
-.ge {
-  margin: 4px 12px 8px;
-  padding: 6px 8px;
-  font-size: 0.9em;
-  line-height: 1.4;
-  color: var(--vscode-descriptionForeground);
-  background: var(
-    --vscode-inputValidation-warningBackground,
-    var(--vscode-editorWidget-background)
-  );
-  border: 1px solid
-    var(--vscode-inputValidation-warningBorder, var(--vscode-widget-border));
-  border-radius: 4px;
-}
-.ve {
+ve {
   display: flex;
   align-items: center;
   gap: 4px;

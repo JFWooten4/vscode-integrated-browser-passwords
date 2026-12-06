@@ -38,6 +38,7 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
   const providers = new Map();
   const subscriptions = [];
   const views = new Map();
+  const browserCommands = [];
   const inertDisposable = { dispose() {} };
   const module = { exports: {} };
 
@@ -68,7 +69,12 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
       },
       showErrorMessage: (message) => assert.fail(message),
     },
-    commands: { registerCommand: () => inertDisposable },
+    commands: {
+      registerCommand: () => inertDisposable,
+      async executeCommand(command, args) {
+        browserCommands.push({ command, url: args.url });
+      },
+    },
   };
 
   runInNewContext(bundle, {
@@ -127,6 +133,20 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
       entries: [{ id: "test-entry", name: "Example", password }],
     });
     assert.equal(latestState.entries[0].password, password);
+    await provider.handleMessage({
+      type: "openInBrowser",
+      url: "example.com/sign-in",
+    });
+    await provider.handleMessage({
+      type: "openInBrowser",
+      url: "file:///tmp/example",
+    });
+    assert.deepEqual(browserCommands, [
+      {
+        command: "workbench.action.browser.open",
+        url: "https://example.com/sign-in",
+      },
+    ]);
     assert.ok(settings.get("vault").data);
     assert.ok(!JSON.stringify(settings.get("vault")).includes(password));
 
