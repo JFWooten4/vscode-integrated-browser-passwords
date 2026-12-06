@@ -1,7 +1,7 @@
 {
   "name": "reconstructed-browser-passwords",
-  "displayName": "Reconstructed Browser Passwords",
-  "description": "Editable, vault-only reconstruction of the Integrated Browser Passwords 2.2.0 release.",
+  "displayName": "Integrated Browser Passwords v2",
+  "description": "A vault-only VS Code extension based on boylett's original Integrated Browser Passwords.",
   "version": "2.2.0",
   "publisher": "local-reconstruction",
   "license": "AGPL-3.0-only",
@@ -35,7 +35,7 @@
       "activitybar": [
         {
           "id": "reconstructedBrowserPasswords",
-          "title": "Browser Passwords",
+          "title": "Integrated Browser Passwords v2",
           "icon": "$(key)"
         }
       ]
@@ -75,88 +75,88 @@
       {
         "command": "reconstructedBrowserPasswords.addLogin",
         "title": "Add Login",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(add)"
       },
       {
         "command": "reconstructedBrowserPasswords.newFolder",
         "title": "New Folder",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(new-folder)"
       },
       {
         "command": "reconstructedBrowserPasswords.lock",
         "title": "Lock Vault",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(lock)"
       },
       {
         "command": "reconstructedBrowserPasswords.changeMasterPassword",
         "title": "Change Master Password",
-        "category": "Browser Passwords"
+        "category": "Integrated Browser Passwords v2"
       },
       {
         "command": "reconstructedBrowserPasswords.importPasswords",
         "title": "Import Passwords...",
-        "category": "Browser Passwords"
+        "category": "Integrated Browser Passwords v2"
       },
       {
         "command": "reconstructedBrowserPasswords.exportPasswords",
         "title": "Export Passwords...",
-        "category": "Browser Passwords"
+        "category": "Integrated Browser Passwords v2"
       },
       {
         "command": "reconstructedBrowserPasswords.openSettings",
         "title": "Extension Settings",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(gear)"
       },
       {
         "command": "reconstructedBrowserPasswords.restoreLogin",
         "title": "Restore Login",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(history)"
       },
       {
         "command": "reconstructedBrowserPasswords.deleteLoginPermanently",
         "title": "Delete Login Permanently",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(trash)"
       },
       {
         "command": "reconstructedBrowserPasswords.emptyTrash",
         "title": "Empty Trash",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(clear-all)"
       },
       {
         "command": "reconstructedBrowserPasswords.backupNow",
         "title": "Backup Now",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(save)"
       },
       {
         "command": "reconstructedBrowserPasswords.restoreBackup",
         "title": "Restore Backup",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(history)"
       },
       {
         "command": "reconstructedBrowserPasswords.restoreFromFile",
         "title": "Restore From File...",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(folder-opened)"
       },
       {
         "command": "reconstructedBrowserPasswords.exportBackup",
         "title": "Export Backup",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(save)"
       },
       {
         "command": "reconstructedBrowserPasswords.deleteBackup",
         "title": "Delete Backup",
-        "category": "Browser Passwords",
+        "category": "Integrated Browser Passwords v2",
         "icon": "$(trash)"
       }
     ],
@@ -284,12 +284,12 @@
       ]
     },
     "configuration": {
-      "title": "Reconstructed Browser Passwords",
+      "title": "Integrated Browser Passwords v2",
       "properties": {
         "reconstructedBrowserPasswords.vault": {
           "type": "object",
           "default": {},
-          "markdownDescription": "The encrypted password vault. This value holds only ciphertext - your master password is never stored here - so it is safe to let it ride VS Code Settings Sync. Edit your logins from the Browser Passwords sidebar rather than by hand.",
+          "markdownDescription": "The encrypted password vault. This value holds only ciphertext - your master password is never stored here - so it is safe to let it ride VS Code Settings Sync. Edit your logins from the Integrated Browser Passwords v2 sidebar rather than by hand.",
           "scope": "application",
           "additionalProperties": true
         },

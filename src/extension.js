@@ -1865,7 +1865,7 @@ var ya = D(require("vscode")),
 function ne() {
   return (
     Oe ||
-      (Oe = ya.window.createOutputChannel("Reconstructed Browser Passwords")),
+      (Oe = ya.window.createOutputChannel("Integrated Browser Passwords v2")),
     Oe
   );
 }
@@ -2405,7 +2405,7 @@ async function At(o, e) {
   let a = e ? "Update" : "Save";
   if (
     (await C.window.showInformationMessage(
-      `${a} the login for ${o} in Browser Passwords?`,
+      `${a} the login for ${o} in Integrated Browser Passwords v2?`,
       `${a} login`,
       "Not now",
     )) === `${a} login`
@@ -3179,7 +3179,7 @@ var ae = class o {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link id="vscode-codicon-stylesheet" rel="stylesheet" href="${n}" />
     <link rel="stylesheet" href="${i}" />
-    <title>Browser Passwords</title>
+    <title>Integrated Browser Passwords v2</title>
   </head>
   <body>
     <div id="root"></div>
@@ -3407,7 +3407,7 @@ var le = class {
         i = JSON.parse(Buffer.from(s).toString("utf8"));
       if (!Jt(i))
         throw new Error(
-          "that file is not an Reconstructed Browser Passwords backup",
+          "This file is not a valid Integrated Browser Passwords v2 backup.",
         );
       t = i;
     } catch (s) {
@@ -3582,6 +3582,6 @@ async function ao(o) {
       }),
     ),
     ne(),
-    E("Reconstructed Browser Passwords activated in vault-only mode"));
+    E("Integrated Browser Passwords v2 activated in vault-only mode"));
 }
 function to() {}

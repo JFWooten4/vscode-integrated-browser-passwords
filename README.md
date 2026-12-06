@@ -1,6 +1,8 @@
-# Reconstructed Browser Passwords
+# Integrated Browser Passwords v2
 
-This vault-only VS Code extension was reconstructed from the [Integrated Browser Passwords 2.2.0 Marketplace package](https://marketplace.visualstudio.com/_apis/public/gallery/publishers/boylett/vsextensions/integrated-browser-passwords/2.2.0/vspackage). The release package SHA-256 is `b5b57902341da8d66eec807ef6ab219f94f017b25b895b4c072d5c5c03ad0027`. The original MIT notice is preserved byte-for-byte in [LICENSE-base](LICENSE-base). The repository includes its AGPL-3.0 license in [LICENSE](LICENSE).
+Based on **Integrated Browser Passwords by boylett**, the original VS Code extension. [Original Visual Studio Marketplace listing](https://marketplace.visualstudio.com/items?itemName=boylett.integrated-browser-passwords)
+
+This vault-only edition was reconstructed from the [Integrated Browser Passwords 2.2.0 Marketplace package](https://marketplace.visualstudio.com/_apis/public/gallery/publishers/boylett/vsextensions/integrated-browser-passwords/2.2.0/vspackage). The release package SHA-256 is `b5b57902341da8d66eec807ef6ab219f94f017b25b895b4c072d5c5c03ad0027`. The original MIT notice is preserved byte-for-byte in [LICENSE-base](LICENSE-base). The repository includes its AGPL-3.0 license in [LICENSE](LICENSE).
 
 The editable files in `src` come from the release bundles. The VSIX did not include the original TypeScript, source maps, or Git history. The JavaScript still includes bundled dependencies and some shortened identifiers inherited from the release.
 
