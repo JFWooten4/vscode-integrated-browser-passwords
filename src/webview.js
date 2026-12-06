@@ -14742,14 +14742,13 @@ var Rf = globalThis,
   Os = (t) => t === null || (typeof t != "object" && typeof t != "function"),
   Nf = Array.isArray,
   Uy = (t) => Nf(t) || typeof t?.[Symbol.iterator] == "function",
-  Af = `[
-\f\r]`,
+  // Escape significant whitespace so formatting cannot change Lit’s attribute parser.
+  Af = "[ \t\n\f\r]",
   ws = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,
   Dy = /-->/g,
   My = />/g,
   Hn = RegExp(
-    `>|${Af}(?:([^\\s"'>=/]+)(${Af}*=${Af}*(?:[^
-\f\r"'\`<>=]|("|')|))|$)`,
+    `>|${Af}(?:([^\\s"'>=/]+)(${Af}*=${Af}*(?:[^ \t\n\f\r"'\`<>=]|("|')|))|$)`,
     "g",
   ),
   By = /'/g,
@@ -27064,6 +27063,7 @@ function ux({ mode: t, error: e, onSubmit: o }) {
           }),
           (0, zt.jsx)(Rt, {
             id: "master-password",
+            label: "Master password",
             ref: i,
             type: "password",
             placeholder: "Master password",
@@ -27081,6 +27081,7 @@ function ux({ mode: t, error: e, onSubmit: o }) {
             }),
             (0, zt.jsx)(Rt, {
               id: "master-confirm",
+              label: "Confirm password",
               ref: n,
               type: "password",
               placeholder: "Confirm master password",
@@ -27094,7 +27095,7 @@ function ux({ mode: t, error: e, onSubmit: o }) {
           className: Jn.remember,
           children: "Keep unlocked on this device until I lock it",
         }),
-      c && (0, zt.jsx)("p", { className: Jn.error, children: c }),
+      c && (0, zt.jsx)("p", { className: Jn.error, role: "alert", children: c }),
       (0, zt.jsx)(qt, {
         type: "submit",
         children: t === "create" ? "Create vault" : "Unlock",
@@ -27247,7 +27248,7 @@ function mx() {
                 ? $t({ type: "createVault", masterPassword: C })
                 : $t({ type: "unlock", masterPassword: C, remember: G }));
           },
-        }),
+        }, e.status),
       })
     : i.kind === "add" || i.kind === "edit"
       ? (0, Wn.jsx)("div", {
