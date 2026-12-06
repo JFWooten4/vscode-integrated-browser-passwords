@@ -1,0 +1,320 @@
+{
+  "name": "reconstructed-browser-passwords",
+  "displayName": "Reconstructed Browser Passwords",
+  "description": "Editable, vault-only reconstruction of the Integrated Browser Passwords 2.2.0 release.",
+  "version": "2.2.0",
+  "publisher": "local-reconstruction",
+  "license": "AGPL-3.0-only",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "capabilities": {
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The vault is encrypted with Node crypto and the unlocked key is held in the OS keychain via VS Code secret storage."
+    },
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "password-manager",
+    "vault",
+    "totp"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "reconstructedBrowserPasswords",
+          "title": "Browser Passwords",
+          "icon": "$(key)"
+        }
+      ]
+    },
+    "views": {
+      "reconstructedBrowserPasswords": [
+        {
+          "id": "reconstructedBrowserPasswords.passwordsView",
+          "name": "Passwords",
+          "type": "webview"
+        },
+        {
+          "id": "reconstructedBrowserPasswords.trashView",
+          "name": "Trash",
+          "icon": "$(trash)",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "reconstructedBrowserPasswords.backupsView",
+          "name": "Backups",
+          "icon": "$(archive)",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "reconstructedBrowserPasswords.trashView",
+        "contents": "Deleted logins appear here. They are removed permanently 30 days after they are trashed."
+      },
+      {
+        "view": "reconstructedBrowserPasswords.backupsView",
+        "contents": "Backups appear here as your logins, folders, and trash change. They are kept with the rest of your VS Code Settings Sync data."
+      }
+    ],
+    "commands": [
+      {
+        "command": "reconstructedBrowserPasswords.addLogin",
+        "title": "Add Login",
+        "category": "Browser Passwords",
+        "icon": "$(add)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.newFolder",
+        "title": "New Folder",
+        "category": "Browser Passwords",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.lock",
+        "title": "Lock Vault",
+        "category": "Browser Passwords",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.changeMasterPassword",
+        "title": "Change Master Password",
+        "category": "Browser Passwords"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.importPasswords",
+        "title": "Import Passwords...",
+        "category": "Browser Passwords"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.exportPasswords",
+        "title": "Export Passwords...",
+        "category": "Browser Passwords"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.openSettings",
+        "title": "Extension Settings",
+        "category": "Browser Passwords",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.restoreLogin",
+        "title": "Restore Login",
+        "category": "Browser Passwords",
+        "icon": "$(history)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.deleteLoginPermanently",
+        "title": "Delete Login Permanently",
+        "category": "Browser Passwords",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.emptyTrash",
+        "title": "Empty Trash",
+        "category": "Browser Passwords",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.backupNow",
+        "title": "Backup Now",
+        "category": "Browser Passwords",
+        "icon": "$(save)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.restoreBackup",
+        "title": "Restore Backup",
+        "category": "Browser Passwords",
+        "icon": "$(history)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.restoreFromFile",
+        "title": "Restore From File...",
+        "category": "Browser Passwords",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.exportBackup",
+        "title": "Export Backup",
+        "category": "Browser Passwords",
+        "icon": "$(save)"
+      },
+      {
+        "command": "reconstructedBrowserPasswords.deleteBackup",
+        "title": "Delete Backup",
+        "category": "Browser Passwords",
+        "icon": "$(trash)"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "reconstructedBrowserPasswords.settingsMenu",
+        "label": "Password Settings",
+        "icon": "$(gear)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "reconstructedBrowserPasswords.addLogin",
+          "when": "view == reconstructedBrowserPasswords.passwordsView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.newFolder",
+          "when": "view == reconstructedBrowserPasswords.passwordsView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.lock",
+          "when": "view == reconstructedBrowserPasswords.passwordsView",
+          "group": "navigation@3"
+        },
+        {
+          "submenu": "reconstructedBrowserPasswords.settingsMenu",
+          "when": "view == reconstructedBrowserPasswords.passwordsView",
+          "group": "navigation@4"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.emptyTrash",
+          "when": "view == reconstructedBrowserPasswords.trashView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.backupNow",
+          "when": "view == reconstructedBrowserPasswords.backupsView",
+          "group": "navigation@1"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "reconstructedBrowserPasswords.restoreLogin",
+          "when": "view == reconstructedBrowserPasswords.trashView && viewItem == trashedLogin",
+          "group": "inline@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.deleteLoginPermanently",
+          "when": "view == reconstructedBrowserPasswords.trashView && viewItem == trashedLogin",
+          "group": "inline@2"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.restoreLogin",
+          "when": "view == reconstructedBrowserPasswords.trashView && viewItem == trashedLogin",
+          "group": "1_modify@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.deleteLoginPermanently",
+          "when": "view == reconstructedBrowserPasswords.trashView && viewItem == trashedLogin",
+          "group": "1_modify@2"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.restoreBackup",
+          "when": "view == reconstructedBrowserPasswords.backupsView && viewItem == backup",
+          "group": "1_restore@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.restoreFromFile",
+          "when": "view == reconstructedBrowserPasswords.backupsView && viewItem == backup",
+          "group": "1_restore@2"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.exportBackup",
+          "when": "view == reconstructedBrowserPasswords.backupsView && viewItem == backup",
+          "group": "2_export@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.deleteBackup",
+          "when": "view == reconstructedBrowserPasswords.backupsView && viewItem == backup",
+          "group": "3_delete@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "reconstructedBrowserPasswords.restoreLogin",
+          "when": "false"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.deleteLoginPermanently",
+          "when": "false"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.restoreBackup",
+          "when": "false"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.exportBackup",
+          "when": "false"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.deleteBackup",
+          "when": "false"
+        }
+      ],
+      "reconstructedBrowserPasswords.settingsMenu": [
+        {
+          "command": "reconstructedBrowserPasswords.changeMasterPassword",
+          "group": "1_account@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.importPasswords",
+          "group": "2_data@1"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.exportPasswords",
+          "group": "2_data@2"
+        },
+        {
+          "command": "reconstructedBrowserPasswords.openSettings",
+          "group": "3_config@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Reconstructed Browser Passwords",
+      "properties": {
+        "reconstructedBrowserPasswords.vault": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "The encrypted password vault. This value holds only ciphertext - your master password is never stored here - so it is safe to let it ride VS Code Settings Sync. Edit your logins from the Browser Passwords sidebar rather than by hand.",
+          "scope": "application",
+          "additionalProperties": true
+        },
+        "reconstructedBrowserPasswords.autoLockMinutes": {
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "markdownDescription": "Lock the vault automatically after this many minutes of inactivity. Set to `0` to keep the vault unlocked until VS Code closes."
+        },
+        "reconstructedBrowserPasswords.backupCount": {
+          "type": "number",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How many automatic backups of the vault to keep. A new backup is taken whenever your logins, folders, or trash change; the oldest are dropped when this count is exceeded. Set to `0` to turn backups off. Backups hold only ciphertext and ride VS Code Settings Sync, so a large number adds to your synced data."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "node --check src/extension.js && node --check src/webview.js && node --test",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JFWooten4/vscode-integrated-browser-passwords.git"
+  }
+}

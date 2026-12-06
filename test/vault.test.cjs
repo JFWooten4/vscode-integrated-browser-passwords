@@ -1,0 +1,147 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const { runInNewContext } = require("node:vm");
+const manifest = require("../package.json");
+
+const bundle = readFileSync(
+  path.join(__dirname, "../src/extension.js"),
+  "utf8",
+);
+
+class EventEmitter {
+  listeners = new Set();
+  event = (listener) => {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  };
+  fire(value) {
+    for (const listener of this.listeners) listener(value);
+  }
+  dispose() {
+    this.listeners.clear();
+  }
+}
+
+test("the build excludes the integrated browser bridge", () => {
+  assert.equal(manifest.enabledApiProposals, undefined);
+  assert.match(manifest.main, /^\.\/src\//);
+  assert.doesNotMatch(
+    bundle,
+    /Runtime\.addBinding|bindingCalled|createCDPSession|__ibp_send|navigator\.credentials/,
+  );
+});
+
+test("the activated extension creates, locks and reopens an isolated vault", async () => {
+  const settings = new Map();
+  const providers = new Map();
+  const subscriptions = [];
+  const views = new Map();
+  const inertDisposable = { dispose() {} };
+  const module = { exports: {} };
+
+  const vscode = {
+    EventEmitter,
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    Uri: { joinPath: path.join },
+    workspace: {
+      getConfiguration(namespace) {
+        assert.equal(namespace, "reconstructedBrowserPasswords");
+        return {
+          get: (key, fallback) => settings.get(key) ?? fallback,
+          inspect: () => undefined,
+          update: async (key, value) => settings.set(key, value),
+        };
+      },
+      onDidChangeConfiguration: () => inertDisposable,
+    },
+    window: {
+      createOutputChannel: () => ({ appendLine() {} }),
+      registerWebviewViewProvider(id, provider) {
+        providers.set(id, provider);
+        return inertDisposable;
+      },
+      registerTreeDataProvider(id, provider) {
+        views.set(id, provider);
+        return inertDisposable;
+      },
+      showErrorMessage: (message) => assert.fail(message),
+    },
+    commands: { registerCommand: () => inertDisposable },
+  };
+
+  runInNewContext(bundle, {
+    module,
+    Buffer,
+    URL,
+    setTimeout,
+    clearTimeout,
+    require: (id) => (id === "vscode" ? vscode : require(id)),
+  });
+
+  const backupState = new Map();
+  const context = {
+    extensionUri: "/synthetic-extension",
+    subscriptions,
+    secrets: {
+      get: async () => undefined,
+      delete: async () => {},
+      store: async () => assert.fail("Vault setup should not remember the key"),
+    },
+    globalState: {
+      setKeysForSync() {},
+      get: (key) => backupState.get(key),
+      update: async (key, value) => backupState.set(key, value),
+    },
+  };
+  const viewListeners = new EventEmitter();
+  let latestState;
+  const webview = {
+    cspSource: "vscode-webview:",
+    asWebviewUri: (uri) => uri,
+    onDidReceiveMessage: () => inertDisposable,
+    postMessage(message) {
+      if (message.type === "state") latestState = message.state;
+      if (message.type === "unlockError") assert.fail(message.message);
+    },
+  };
+
+  try {
+    await module.exports.activate(context);
+    assert.equal(views.size, 2);
+    const provider = providers.get("reconstructedBrowserPasswords.passwordsView");
+    assert.ok(provider);
+    provider.resolveWebviewView({ webview, onDidDispose: viewListeners.event });
+    assert.match(webview.html, /synthetic-extension\/src\/webview\.js/);
+    assert.equal(webview.options.localResourceRoots[0], "/synthetic-extension/src");
+
+    await provider.handleMessage({ type: "ready" });
+    assert.equal(latestState.status, "setup");
+
+    const masterPassword = "synthetic test password";
+    const password = "synthetic entry value";
+    await provider.handleMessage({ type: "createVault", masterPassword });
+    await provider.handleMessage({
+      type: "saveEntries",
+      entries: [{ id: "test-entry", name: "Example", password }],
+    });
+    assert.equal(latestState.entries[0].password, password);
+    assert.ok(settings.get("vault").data);
+    assert.ok(!JSON.stringify(settings.get("vault")).includes(password));
+
+    await provider.handleMessage({ type: "lock" });
+    assert.equal(latestState.status, "locked");
+    assert.equal(latestState.entries, undefined);
+
+    await provider.handleMessage({
+      type: "unlock",
+      masterPassword,
+      remember: false,
+    });
+    assert.equal(latestState.entries[0].password, password);
+  } finally {
+    viewListeners.fire();
+    for (const subscription of subscriptions) subscription.dispose();
+  }
+});
