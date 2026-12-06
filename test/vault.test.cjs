@@ -145,3 +145,130 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
     for (const subscription of subscriptions) subscription.dispose();
   }
 });
+
+function setupSyncTest(afterSettingUpdate = () => {}) {
+  const settings = new Map();
+  const rememberedKeys = new Map();
+  const module = { exports: {} };
+  const vscode = {
+    EventEmitter,
+    ConfigurationTarget: { Global: 1, Workspace: 2 },
+    workspace: {
+      getConfiguration: () => ({
+        get: (key, fallback) => settings.get(key) ?? fallback,
+        inspect: () => undefined,
+        update: async (key, value) => {
+          settings.set(key, value);
+          await afterSettingUpdate();
+        },
+      }),
+    },
+    window: { createOutputChannel: () => ({ appendLine() {} }) },
+  };
+
+  runInNewContext(bundle + "\nmodule.exports = EncryptedVault;", {
+    module,
+    Buffer,
+    URL,
+    setTimeout,
+    clearTimeout,
+    require: (id) => (id === "vscode" ? vscode : require(id)),
+  });
+
+  const context = {
+    secrets: {
+      get: async (id) => rememberedKeys.get(id),
+      store: async (id, key) => rememberedKeys.set(id, key),
+      delete: async (id) => rememberedKeys.delete(id),
+    },
+  };
+
+  return { create: () => new module.exports(context), settings, rememberedKeys };
+}
+
+test("syncing another vault deletes only the superseded remembered key", async (t) => {
+  const { create, settings, rememberedKeys } = setupSyncTest();
+  const replacement = create();
+  t.after(() => replacement.dispose());
+  await replacement.createVault("synthetic replacement passphrase", true);
+  const incoming = settings.get("vault");
+  const [incomingKeyId] = rememberedKeys.keys();
+  settings.delete("vault");
+
+  const active = create();
+  t.after(() => active.dispose());
+  await active.createVault("synthetic active passphrase", true);
+  assert.equal(rememberedKeys.size, 2);
+
+  settings.set("vault", incoming);
+  await active.reloadFromSettings();
+
+  assert.equal(active.status(), "locked");
+  assert.deepEqual([...rememberedKeys.keys()], [incomingKeyId]);
+});
+
+test("syncing a reset deletes the previous remembered key", async (t) => {
+  const { create, settings, rememberedKeys } = setupSyncTest();
+  const vault = create();
+  t.after(() => vault.dispose());
+  await vault.createVault("synthetic reset passphrase", true);
+  settings.delete("vault");
+
+  await vault.reloadFromSettings();
+
+  assert.equal(vault.status(), "setup");
+  assert.equal(rememberedKeys.size, 0);
+});
+
+test("syncing an update to the same vault preserves its remembered key", async (t) => {
+  const { create, settings, rememberedKeys } = setupSyncTest();
+  const vault = create();
+  t.after(() => vault.dispose());
+  await vault.createVault("synthetic updated passphrase", true);
+  const previousVersion = settings.get("vault");
+  await vault.saveEntries([{ id: "new-entry", name: "Example" }]);
+  assert.equal(vault.getState().entries.length, 1);
+
+  settings.set("vault", previousVersion);
+  await vault.reloadFromSettings();
+
+  assert.equal(vault.status(), "unlocked");
+  assert.equal(vault.getState().entries.length, 0);
+  assert.equal(rememberedKeys.size, 1);
+});
+
+test("a sync reset during master password rotation cannot save the retired key", async (t) => {
+  const writeStarted = Promise.withResolvers();
+  const resumeWrite = Promise.withResolvers();
+  let pauseWrites = false;
+  const { create, settings, rememberedKeys } = setupSyncTest(async () => {
+    if (!pauseWrites) return;
+    writeStarted.resolve();
+    await resumeWrite.promise;
+  });
+  const vault = create();
+  t.after(() => vault.dispose());
+  await vault.createVault("synthetic initial passphrase", true);
+  await vault.changeMasterPassword(
+    "synthetic initial passphrase",
+    "synthetic updated passphrase",
+  );
+  assert.equal(rememberedKeys.size, 1);
+
+  pauseWrites = true;
+  const changingPassword = vault.changeMasterPassword(
+    "synthetic updated passphrase",
+    "synthetic replacement passphrase",
+  );
+  try {
+    await writeStarted.promise;
+    settings.delete("vault");
+    await vault.reloadFromSettings();
+  } finally {
+    resumeWrite.resolve();
+  }
+  await changingPassword;
+
+  assert.equal(vault.status(), "setup");
+  assert.equal(rememberedKeys.size, 0);
+});

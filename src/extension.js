@@ -2005,43 +2005,50 @@ class EncryptedVault {
     if (e.length < 8)
       throw new Error("Choose a master password of at least 8 characters");
     let { encrypted: t, unlocked: s } = Ne(e, { version: 1, entries: [] });
-    ((this.unlocked = s),
-      await this.persist(t),
-      a &&
-        (await this.context.secrets.store(
-          this.secretKeyId(t),
-          s.key.toString("base64"),
-        )),
-      (this.rememberedHere = a),
-      this.touch(),
-      this.onDidChangeEmitter.fire());
+    this.unlocked = s;
+    await this.persist(t);
+    if (this.unlocked?.key !== s.key) return;
+    if (a) {
+      await this.context.secrets.store(this.secretKeyId(t), s.key.toString("base64"));
+      if (this.unlocked?.key !== s.key) return;
+    }
+    this.rememberedHere = a;
+    this.touch();
+    this.onDidChangeEmitter.fire();
   }
   async unlock(e, a) {
     if (!this.encrypted) throw new Error("There is no vault to unlock yet");
-    let t = ie(this.encrypted, e);
-    ((this.unlocked = { ...t, data: ke(t.data) }),
-      a
-        ? await this.context.secrets.store(
-            this.secretKeyId(this.encrypted),
-            t.key.toString("base64"),
-          )
-        : await this.context.secrets.delete(this.secretKeyId(this.encrypted)),
-      (this.rememberedHere = a),
-      this.touch(),
-      this.pruneExpiredTrash(),
-      this.onDidChangeEmitter.fire());
+    const unlocked = ie(this.encrypted, e);
+    const keyId = this.secretKeyId(this.encrypted);
+    this.unlocked = { ...unlocked, data: ke(unlocked.data) };
+    if (a) {
+      await this.context.secrets.store(keyId, unlocked.key.toString("base64"));
+    } else {
+      await this.context.secrets.delete(keyId);
+    }
+    if (this.unlocked?.key !== unlocked.key) return;
+    this.rememberedHere = a;
+    this.touch();
+    this.pruneExpiredTrash();
+    this.onDidChangeEmitter.fire();
   }
-  async lock() {
-    let e = this.unlocked !== void 0;
-    (this.unlocked && (this.unlocked.key.fill(0), (this.unlocked = void 0)),
-      this.autoLockTimer &&
-        (clearTimeout(this.autoLockTimer), (this.autoLockTimer = void 0)),
-      this.totpTimer &&
-        (clearTimeout(this.totpTimer), (this.totpTimer = void 0)),
-      this.encrypted &&
-        (await this.context.secrets.delete(this.secretKeyId(this.encrypted))),
-      (this.rememberedHere = !1),
-      e && (E("Vault locked"), this.onDidChangeEmitter.fire()));
+  async lock(vaultToForget = this.encrypted) {
+    const wasUnlocked = this.unlocked !== undefined;
+    this.unlocked?.key.fill(0);
+    this.unlocked = undefined;
+    clearTimeout(this.autoLockTimer);
+    this.autoLockTimer = undefined;
+    clearTimeout(this.totpTimer);
+    this.totpTimer = undefined;
+    this.rememberedHere = false;
+
+    if (wasUnlocked) E("Vault locked");
+    if (wasUnlocked || vaultToForget !== this.encrypted) {
+      this.onDidChangeEmitter.fire();
+    }
+    if (vaultToForget) {
+      await this.context.secrets.delete(this.secretKeyId(vaultToForget));
+    }
   }
   async changeMasterPassword(e, a) {
     if (!this.encrypted || !this.unlocked)
@@ -2049,22 +2056,30 @@ class EncryptedVault {
     if (a.length < 8)
       throw new Error("Choose a master password of at least 8 characters");
     ie(this.encrypted, e).key.fill(0);
-    let s = this.secretKeyId(this.encrypted),
-      i = (await this.context.secrets.get(s)) !== void 0,
-      { encrypted: n, unlocked: r } = Ne(a, this.unlocked.data);
-    (this.unlocked.key.fill(0),
-      (this.unlocked = r),
-      await this.persist(n),
-      await this.context.secrets.delete(s),
-      i &&
-        (await this.context.secrets.store(
-          this.secretKeyId(n),
-          r.key.toString("base64"),
-        )),
-      (this.rememberedHere = i),
-      this.touch(),
-      this.onDidChangeEmitter.fire(),
-      E("Master password changed"));
+    const previousKey = this.unlocked.key;
+    const previousKeyId = this.secretKeyId(this.encrypted);
+    const remember = (await this.context.secrets.get(previousKeyId)) !== undefined;
+    if (this.unlocked?.key !== previousKey) {
+      throw new Error("The vault changed while updating the master password");
+    }
+
+    const { encrypted, unlocked } = Ne(a, this.unlocked.data);
+    previousKey.fill(0);
+    this.unlocked = unlocked;
+    await this.persist(encrypted);
+    await this.context.secrets.delete(previousKeyId);
+    if (this.unlocked?.key !== unlocked.key) return;
+    if (remember) {
+      await this.context.secrets.store(
+        this.secretKeyId(encrypted),
+        unlocked.key.toString("base64"),
+      );
+      if (this.unlocked?.key !== unlocked.key) return;
+    }
+    this.rememberedHere = remember;
+    this.touch();
+    this.onDidChangeEmitter.fire();
+    E("Master password changed");
   }
   async saveEntries(e) {
     let a = this.unlocked;
@@ -2247,30 +2262,29 @@ class EncryptedVault {
         e * 60 * 1e3,
       ));
   }
-  reloadFromSettings() {
-    let e = this.readEncrypted();
-    if (e && va(e) === this.lastWrittenSignature) {
-      this.encrypted = e;
+  async reloadFromSettings() {
+    const previousVault = this.encrypted;
+    const incomingVault = this.readEncrypted();
+    this.encrypted = incomingVault;
+
+    if (previousVault && previousVault.salt !== incomingVault?.salt) {
+      await this.lock(previousVault);
       return;
     }
-    if (((this.encrypted = e), !this.unlocked)) {
+    if (incomingVault && va(incomingVault) === this.lastWrittenSignature) return;
+
+    if (!this.unlocked) {
       this.onDidChangeEmitter.fire();
       return;
     }
-    if (!e) {
-      this.lock();
+    const data = incomingVault && Ue(incomingVault, this.unlocked.key);
+    if (!data) {
+      E("Synced vault could not be opened with the current key; locking");
+      await this.lock();
       return;
     }
-    let a = Ue(e, this.unlocked.key);
-    a
-      ? ((this.unlocked = {
-          data: ke(a),
-          key: this.unlocked.key,
-          salt: Buffer.from(e.salt, "base64"),
-        }),
-        this.onDidChangeEmitter.fire())
-      : (E("Synced vault could not be opened with the current key; locking"),
-        this.lock());
+    this.unlocked.data = ke(data);
+    this.onDidChangeEmitter.fire();
   }
   getState() {
     let e = {
@@ -3574,7 +3588,9 @@ async function ao(o) {
       y.workspace.onDidChangeConfiguration((c) => {
         c.affectsConfiguration(f) &&
           (c.affectsConfiguration(`${f}.${b.vault}`)
-            ? e.reloadFromSettings()
+            ? e.reloadFromSettings().catch((error) =>
+                z("Failed to reload the synced vault or clear its previous key", error),
+              )
             : (e.touch(),
               c.affectsConfiguration(`${f}.${b.backupCount}`) &&
                 a.prune().catch((h) => z("Failed to prune backups", h))),
