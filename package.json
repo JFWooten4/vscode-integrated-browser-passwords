@@ -68,7 +68,7 @@
       },
       {
         "view": "reconstructedBrowserPasswords.backupsView",
-        "contents": "Backups appear here as your logins, folders, and trash change. They are kept with the rest of your VS Code Settings Sync data."
+        "contents": "Backups appear here as your logins, folders, and trash change. They stay in VS Code SecretStorage on this device."
       }
     ],
     "commands": [
@@ -289,8 +289,10 @@
         "reconstructedBrowserPasswords.vault": {
           "type": "object",
           "default": {},
-          "markdownDescription": "The encrypted password vault. This value holds only ciphertext - your master password is never stored here - so it is safe to let it ride VS Code Settings Sync. Edit your logins from the Integrated Browser Passwords v2 sidebar rather than by hand.",
+          "markdownDescription": "Legacy encrypted vault used only to migrate to local SecretStorage. Do not edit or sync this value.",
           "scope": "application",
+          "ignoreSync": true,
+          "deprecationMessage": "Vault storage is now local. This legacy setting is removed after successful migration.",
           "additionalProperties": true
         },
         "reconstructedBrowserPasswords.autoLockMinutes": {
@@ -304,7 +306,7 @@
           "default": 10,
           "minimum": 0,
           "maximum": 100,
-          "markdownDescription": "How many automatic backups of the vault to keep. A new backup is taken whenever your logins, folders, or trash change; the oldest are dropped when this count is exceeded. Set to `0` to turn backups off. Backups hold only ciphertext and ride VS Code Settings Sync, so a large number adds to your synced data."
+          "markdownDescription": "How many automatic backups of the vault to keep. A new backup is taken whenever your logins, folders, or trash change; the oldest are dropped when this count is exceeded. Set to `0` to turn backups off. Encrypted backups stay in SecretStorage on this device."
         }
       }
     }

@@ -4,6 +4,10 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { runInNewContext } = require("node:vm");
 const manifest = require("../package.json");
+const crypto = require("node:crypto");
+const VAULT = "reconstructedBrowserPasswords.localVault";
+const BACKUPS = "reconstructedBrowserPasswords.localBackups";
+const LEGACY_BACKUPS = "reconstructedBrowserPasswords.backups";
 
 const bundle = readFileSync(
   path.join(__dirname, "../src/extension.js"),
@@ -87,16 +91,22 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
   });
 
   const backupState = new Map();
+  const secrets = new Map();
+  const secretEvents = new EventEmitter();
   const context = {
     extensionUri: "/synthetic-extension",
     subscriptions,
     secrets: {
-      get: async () => undefined,
-      delete: async () => {},
-      store: async () => assert.fail("Vault setup should not remember the key"),
+      get: async (key) => secrets.get(key),
+      delete: async (key) => secrets.delete(key),
+      store: async (key, value) => {
+        assert.ok([VAULT, BACKUPS].includes(key), "Vault setup should not remember the key");
+        secrets.set(key, value);
+      },
+      onDidChange: secretEvents.event,
     },
     globalState: {
-      setKeysForSync() {},
+      setKeysForSync(keys) { assert.equal(keys.length, 0); },
       get: (key) => backupState.get(key),
       update: async (key, value) => backupState.set(key, value),
     },
@@ -147,8 +157,9 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
         url: "https://example.com/sign-in",
       },
     ]);
-    assert.ok(settings.get("vault").data);
-    assert.ok(!JSON.stringify(settings.get("vault")).includes(password));
+    assert.equal(settings.has("vault"), false);
+    assert.equal(JSON.parse(secrets.get(VAULT)).n, 131072);
+    assert.ok(!secrets.get(VAULT).includes(password));
 
     await provider.handleMessage({ type: "lock" });
     assert.equal(latestState.status, "locked");
@@ -166,9 +177,31 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
   }
 });
 
-function setupSyncTest(afterSettingUpdate = () => {}) {
+
+function fixture(data = { version: 1, entries: [{ id: "entry", name: "Synthetic", password: "fixture-password" }], folders: ["Synthetic folder"] }) {
+  const password = "synthetic master passphrase";
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(password.normalize("NFKC"), salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
+  return {
+    password, key: key.toString("base64"), data,
+    encrypted: {
+      v: 1, kdf: "scrypt", salt: salt.toString("base64"), n: 16384, r: 8, p: 1,
+      iv: iv.toString("base64"), data: ciphertext.toString("base64"), tag: cipher.getAuthTag().toString("base64"),
+    },
+  };
+}
+
+function setupStorageTest() {
   const settings = new Map();
-  const rememberedKeys = new Map();
+  const secrets = new Map();
+  const globalState = new Map();
+  let failWrite = false;
+  let failReadback = false;
+  let failCleanup = false;
+  let afterStore = async () => {};
   const module = { exports: {} };
   const vscode = {
     EventEmitter,
@@ -176,119 +209,246 @@ function setupSyncTest(afterSettingUpdate = () => {}) {
     workspace: {
       getConfiguration: () => ({
         get: (key, fallback) => settings.get(key) ?? fallback,
-        inspect: () => undefined,
-        update: async (key, value) => {
-          settings.set(key, value);
-          await afterSettingUpdate();
+        inspect: (key) => ({ globalValue: settings.get(key) }),
+        update: async (key, value, target) => {
+          assert.equal(target, 1);
+          assert.equal(value, undefined, "never persist ciphertext in settings");
+          if (failCleanup) throw new Error("synthetic cleanup failure");
+          settings.delete(key);
         },
       }),
     },
     window: { createOutputChannel: () => ({ appendLine() {} }) },
   };
-
-  runInNewContext(bundle + "\nmodule.exports = EncryptedVault;", {
-    module,
-    Buffer,
-    URL,
-    setTimeout,
-    clearTimeout,
+  runInNewContext(bundle + "\nmodule.exports = { EncryptedVault, Backups: ye };", {
+    module, Buffer, URL, setTimeout, clearTimeout,
     require: (id) => (id === "vscode" ? vscode : require(id)),
   });
-
   const context = {
     secrets: {
-      get: async (id) => rememberedKeys.get(id),
-      store: async (id, key) => rememberedKeys.set(id, key),
-      delete: async (id) => rememberedKeys.delete(id),
+      get: async (id) => failReadback && id === VAULT && secrets.has(id) ? undefined : secrets.get(id),
+      store: async (id, value) => {
+        if (failWrite) throw new Error("synthetic write failure");
+        secrets.set(id, value);
+        await afterStore(id);
+      },
+      delete: async (id) => secrets.delete(id),
+    },
+    globalState: {
+      setKeysForSync: (keys) => assert.equal(keys.length, 0),
+      get: (id) => globalState.get(id),
+      update: async (id, value) => {
+        assert.equal(value, undefined);
+        if (failCleanup) throw new Error("synthetic cleanup failure");
+        globalState.delete(id);
+      },
     },
   };
-
-  return { create: () => new module.exports(context), settings, rememberedKeys };
+  return {
+    create: () => new module.exports.EncryptedVault(context),
+    backups: () => new module.exports.Backups(context),
+    settings, secrets, globalState,
+    failWrite: (value) => { failWrite = value; },
+    failReadback: (value) => { failReadback = value; },
+    failCleanup: (value) => { failCleanup = value; },
+    afterStore: (hook) => { afterStore = hook; },
+  };
 }
 
-test("syncing another vault deletes only the superseded remembered key", async (t) => {
-  const { create, settings, rememberedKeys } = setupSyncTest();
-  const replacement = create();
-  t.after(() => replacement.dispose());
-  await replacement.createVault("synthetic replacement passphrase", true);
-  const incoming = settings.get("vault");
-  const [incomingKeyId] = rememberedKeys.keys();
-  settings.delete("vault");
-
-  const active = create();
-  t.after(() => active.dispose());
-  await active.createVault("synthetic active passphrase", true);
-  assert.equal(rememberedKeys.size, 2);
-
-  settings.set("vault", incoming);
-  await active.reloadFromSettings();
-
-  assert.equal(active.status(), "locked");
-  assert.deepEqual([...rememberedKeys.keys()], [incomingKeyId]);
+test("legacy settings migrate only after verified durable storage, upgrade on unlock, and reopen", async (t) => {
+  const { encrypted, password, data } = fixture();
+  const env = setupStorageTest();
+  env.settings.set("vault", encrypted);
+  const vault = env.create();
+  t.after(() => vault.dispose());
+  env.failWrite(true);
+  await assert.rejects(vault.initialise(), /storage write/);
+  assert.equal(env.settings.get("vault"), encrypted);
+  env.failWrite(false);
+  env.failReadback(true);
+  await assert.rejects(vault.initialise(), /storage write/);
+  assert.equal(env.settings.get("vault"), encrypted);
+  env.failReadback(false);
+  env.failCleanup(true);
+  await assert.rejects(vault.initialise(), /cleanup failure/);
+  assert.equal(env.settings.get("vault"), encrypted);
+  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), encrypted);
+  env.failCleanup(false);
+  await vault.initialise();
+  assert.equal(env.settings.has("vault"), false);
+  assert.equal(vault.status(), "locked");
+  await assert.rejects(vault.unlock("wrong password", false), /Incorrect/);
+  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), encrypted);
+  env.failWrite(true);
+  await assert.rejects(vault.unlock(password, false), /storage write/);
+  assert.equal(vault.status(), "locked");
+  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), encrypted);
+  env.failWrite(false);
+  await vault.unlock(password, false);
+  const upgraded = JSON.parse(env.secrets.get(VAULT));
+  assert.equal(upgraded.n, 131072);
+  assert.notEqual(upgraded.salt, encrypted.salt);
+  assert.equal(vault.getState().entries[0].password, data.entries[0].password);
+  await vault.lock();
+  const reopened = env.create();
+  t.after(() => reopened.dispose());
+  await reopened.initialise();
+  await reopened.unlock(password, false);
+  assert.equal(reopened.getState().entries[0].password, data.entries[0].password);
+  assert.equal(reopened.getState().folders[0], data.folders[0]);
 });
 
-test("syncing a reset deletes the previous remembered key", async (t) => {
-  const { create, settings, rememberedKeys } = setupSyncTest();
-  const vault = create();
+test("conflicting vaults and malformed input are retained", async (t) => {
+  const env = setupStorageTest();
+  const local = fixture().encrypted;
+  const legacy = fixture().encrypted;
+  env.settings.set("vault", legacy);
+  env.secrets.set(VAULT, JSON.stringify(local));
+  const vault = env.create();
   t.after(() => vault.dispose());
-  await vault.createVault("synthetic reset passphrase", true);
-  settings.delete("vault");
+  await assert.rejects(vault.initialise(), /both were preserved/);
+  assert.equal(env.settings.get("vault"), legacy);
+  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), local);
+  env.secrets.delete(VAULT);
+  env.settings.set("vault", { ...legacy, n: 2 ** 30 });
+  await assert.rejects(vault.initialise(), /unrecognised/);
+  assert.ok(env.settings.has("vault"));
+});
 
-  await vault.reloadFromSettings();
+test("a remembered legacy key remains usable without relabeling its KDF; explicit unlock upgrades", async (t) => {
+  const { encrypted, key, password } = fixture();
+  const env = setupStorageTest();
+  env.settings.set("vault", encrypted);
+  const keyId = `reconstructedBrowserPasswords.vaultKey:${encrypted.salt}`;
+  env.secrets.set(keyId, key);
+  const vault = env.create();
+  t.after(() => vault.dispose());
+  await vault.initialise();
+  assert.equal(vault.status(), "unlocked");
+  await vault.saveEntries([{ id: "second", name: "Synthetic addition" }]);
+  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 16384);
+  await vault.lock();
+  await vault.unlock(password, true);
+  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 131072);
+  assert.equal(env.secrets.has(keyId), false);
+  assert.equal(vault.getState().entries[0].id, "second");
+});
 
+test("backup migration retains encrypted history, fails safely, and restores old-format backups", async (t) => {
+  const { encrypted, password } = fixture();
+  const env = setupStorageTest();
+  const original = [{ id: "backup", takenAt: 1, entryCount: 1, vault: encrypted }];
+  env.globalState.set(LEGACY_BACKUPS, original);
+  const backups = env.backups();
+  t.after(() => backups.dispose());
+  env.failWrite(true);
+  await assert.rejects(backups.initialise(), /storage write/);
+  assert.equal(env.globalState.get(LEGACY_BACKUPS), original);
+  env.failWrite(false);
+  env.failCleanup(true);
+  await assert.rejects(backups.initialise(), /cleanup failure/);
+  assert.equal(env.globalState.get(LEGACY_BACKUPS), original);
+  env.failCleanup(false);
+  await backups.initialise();
+  assert.equal(env.globalState.has(LEGACY_BACKUPS), false);
+  assert.deepEqual(JSON.parse(env.secrets.get(BACKUPS)), original);
+  const vault = env.create();
+  t.after(() => vault.dispose());
+  await vault.initialise();
+  await vault.restoreFrom(backups.get("backup").vault, password);
+  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 131072);
+  assert.equal(vault.getState().entries[0].id, "entry");
+});
+
+test("a storage failure during rotation or restore does not discard the previous vault", async (t) => {
+  const env = setupStorageTest();
+  const vault = env.create();
+  t.after(() => vault.dispose());
+  await vault.initialise();
+  await vault.createVault("synthetic existing passphrase", true);
+  const previous = env.secrets.get(VAULT);
+  env.failWrite(true);
+  await assert.rejects(vault.changeMasterPassword("synthetic existing passphrase", "synthetic next passphrase"), /storage write/);
+  const { encrypted, password } = fixture();
+  await assert.rejects(vault.restoreFrom(encrypted, password), /storage write/);
+  assert.equal(env.secrets.get(VAULT), previous);
+  assert.equal(vault.status(), "unlocked");
+  env.failWrite(false);
+  await vault.lock();
+  await vault.unlock("synthetic existing passphrase", false);
+  assert.equal(vault.status(), "unlocked");
+});
+
+test("replacement or removal of local storage retires only the previous remembered key", async (t) => {
+  const env = setupStorageTest();
+  const first = fixture();
+  const second = fixture();
+  const keyId = (value) => `reconstructedBrowserPasswords.vaultKey:${value.salt}`;
+  env.secrets.set(VAULT, JSON.stringify(first.encrypted));
+  env.secrets.set(keyId(first.encrypted), first.key);
+  env.secrets.set(keyId(second.encrypted), second.key);
+  const vault = env.create();
+  t.after(() => vault.dispose());
+  await vault.initialise();
+  assert.equal(vault.status(), "unlocked");
+  env.secrets.set(VAULT, JSON.stringify(second.encrypted));
+  await vault.reloadFromStorage();
+  assert.equal(vault.status(), "locked");
+  assert.equal(env.secrets.has(keyId(first.encrypted)), false);
+  assert.equal(env.secrets.has(keyId(second.encrypted)), true);
+  env.secrets.delete(VAULT);
+  await vault.reloadFromStorage();
   assert.equal(vault.status(), "setup");
-  assert.equal(rememberedKeys.size, 0);
+  assert.equal(env.secrets.has(keyId(second.encrypted)), false);
 });
 
-test("syncing an update to the same vault preserves its remembered key", async (t) => {
-  const { create, settings, rememberedKeys } = setupSyncTest();
-  const vault = create();
+test("a same-key revision is readable and preserves remembered key", async (t) => {
+  const env = setupStorageTest();
+  const vault = env.create();
   t.after(() => vault.dispose());
-  await vault.createVault("synthetic updated passphrase", true);
-  const previousVersion = settings.get("vault");
-  await vault.saveEntries([{ id: "new-entry", name: "Example" }]);
+  await vault.initialise();
+  await vault.createVault("synthetic local passphrase", true);
+  const previous = env.secrets.get(VAULT);
+  await vault.saveEntries([{ id: "example", name: "Example" }]);
   assert.equal(vault.getState().entries.length, 1);
-
-  settings.set("vault", previousVersion);
-  await vault.reloadFromSettings();
-
+  env.secrets.set(VAULT, previous);
+  await vault.reloadFromStorage();
   assert.equal(vault.status(), "unlocked");
   assert.equal(vault.getState().entries.length, 0);
-  assert.equal(rememberedKeys.size, 1);
+  assert.equal(env.secrets.has(`reconstructedBrowserPasswords.vaultKey:${JSON.parse(previous).salt}`), true);
 });
 
-test("a sync reset during master password rotation cannot save the retired key", async (t) => {
-  const writeStarted = Promise.withResolvers();
-  const resumeWrite = Promise.withResolvers();
-  let pauseWrites = false;
-  const { create, settings, rememberedKeys } = setupSyncTest(async () => {
-    if (!pauseWrites) return;
-    writeStarted.resolve();
-    await resumeWrite.promise;
-  });
-  const vault = create();
+test("a local reset during rotation prevents saving the retired key", async (t) => {
+  const env = setupStorageTest();
+  const vault = env.create();
   t.after(() => vault.dispose());
+  await vault.initialise();
   await vault.createVault("synthetic initial passphrase", true);
-  await vault.changeMasterPassword(
-    "synthetic initial passphrase",
-    "synthetic updated passphrase",
-  );
-  assert.equal(rememberedKeys.size, 1);
-
-  pauseWrites = true;
-  const changingPassword = vault.changeMasterPassword(
-    "synthetic updated passphrase",
-    "synthetic replacement passphrase",
-  );
-  try {
-    await writeStarted.promise;
-    settings.delete("vault");
-    await vault.reloadFromSettings();
-  } finally {
-    resumeWrite.resolve();
-  }
-  await changingPassword;
-
+  env.afterStore(async (id) => {
+    if (id !== VAULT) return;
+    env.secrets.delete(VAULT);
+    await vault.reloadFromStorage();
+  });
+  await assert.rejects(vault.changeMasterPassword("synthetic initial passphrase", "synthetic next passphrase"), /storage write/);
   assert.equal(vault.status(), "setup");
-  assert.equal(rememberedKeys.size, 0);
+  assert.equal(env.secrets.size, 0);
+});
+
+test("consecutive automatic backups are not lost while their asynchronous writes overlap", async (t) => {
+  const env = setupStorageTest();
+  const backups = env.backups();
+  t.after(() => backups.dispose());
+  await backups.initialise();
+  const first = fixture().encrypted;
+  const second = fixture().encrypted;
+  await Promise.all([backups.add(first, 1), backups.add(second, 2)]);
+  assert.equal(JSON.parse(env.secrets.get(BACKUPS)).length, 2);
+  assert.equal(env.globalState.size, 0);
+});
+
+test("the legacy vault setting is deprecated, explicitly ignored by sync, and never written to settings", () => {
+  const property = manifest.contributes.configuration.properties["reconstructedBrowserPasswords.vault"];
+  assert.equal(property.ignoreSync, true);
+  assert.ok(property.deprecationMessage);
+  assert.equal([...bundle.matchAll(/\.update\(b\.vault,\s*([^,]+),/g)].map((match) => match[1].trim()).join(","), "undefined");
 });
