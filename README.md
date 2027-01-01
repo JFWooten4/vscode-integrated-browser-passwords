@@ -8,4 +8,6 @@ The editable files in `src` come from the release bundles. The VSIX did not incl
 
 This build retains the encrypted vault, login sidebar, TOTP display, import and export, trash, and backups. It removes browser autofill and passkey ceremonies, blocks remote vault icons, and opens saved HTTP and HTTPS sites in the VS Code Integrated Browser. It does not request proposed APIs. Its extension ID and settings keys are separate from the upstream install.
 
+The encrypted vault and automatic backups are stored locally using VS Code SecretStorage, not in user settings or Settings Sync. New vaults use scrypt N=131072, r=8, p=1 and AES-256-GCM. This is a breaking storage-format change: older vaults and backups are not imported or decrypted, and previously remembered keys do not unlock the new vault. Earlier settings, sync data, exported files, and Git history are left untouched; this release does not erase them. An unsupported existing local vault or backup is rejected rather than overwritten. Export a current encrypted backup explicitly to transfer between devices.
+
 Run `npm run check` to check syntax and exercise activation and the vault with synthetic data. Run `npm run package` to produce a local VSIX. The checks run with a mocked VS Code API and do not access installed vaults. This reconstruction has not had a full security audit.

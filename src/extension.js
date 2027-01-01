@@ -1696,7 +1696,6 @@ module.exports = Ya(oo);
 var y = D(require("vscode"));
 var f = "reconstructedBrowserPasswords",
   b = {
-    vault: "vault",
     autoLockMinutes: "autoLockMinutes",
     backupCount: "backupCount",
   },
@@ -1707,7 +1706,8 @@ function q() {
 var C = D(require("vscode")),
   He = D(Be());
 var M = require("node:crypto"),
-  Y = { N: 16384, r: 8, p: 1 },
+  Y = { n: 131072, r: 8, p: 1 },
+  vaultStorageKey = `${f}.localVault`,
   yt = 32,
   wt = 16,
   vt = 12;
@@ -1721,9 +1721,12 @@ function Q(o) {
     typeof e.iv == "string" &&
     typeof e.data == "string" &&
     typeof e.tag == "string" &&
-    typeof e.n == "number" &&
-    typeof e.r == "number" &&
-    typeof e.p == "number"
+    e.n === Y.n &&
+    e.r === Y.r &&
+    e.p === Y.p &&
+    Buffer.from(e.salt, "base64").length === wt &&
+    Buffer.from(e.iv, "base64").length === vt &&
+    Buffer.from(e.tag, "base64").length === 16
   );
 }
 function fa(o, e, a) {
@@ -1731,7 +1734,7 @@ function fa(o, e, a) {
     N: a.n,
     r: a.r,
     p: a.p,
-    maxmem: 64 * 1024 * 1024,
+    maxmem: 160 * 1024 * 1024,
   });
 }
 function j(o, e, a) {
@@ -1744,7 +1747,7 @@ function j(o, e, a) {
     v: 1,
     kdf: "scrypt",
     salt: a.toString("base64"),
-    n: Y.N,
+    n: Y.n,
     r: Y.r,
     p: Y.p,
     iv: t.toString("base64"),
@@ -1754,11 +1757,12 @@ function j(o, e, a) {
 }
 function Ne(o, e) {
   let a = (0, M.randomBytes)(wt),
-    t = fa(o, a, { n: Y.N, r: Y.r, p: Y.p });
+    t = fa(o, a, Y);
   return { encrypted: j(e, t, a), unlocked: { data: e, key: t, salt: a } };
 }
 function ka(o) {
-  let e = JSON.parse(o);
+  let e;
+  try { e = JSON.parse(o); } catch { throw new Error("The vault contents are not in a recognised format"); }
   if (
     typeof e != "object" ||
     e === null ||
@@ -1769,17 +1773,19 @@ function ka(o) {
   return e;
 }
 function ie(o, e) {
+  if (!Q(o)) throw new Error("Unrecognised encrypted vault format");
   let a = Buffer.from(o.salt, "base64"),
     t = Buffer.from(o.iv, "base64"),
     s = Buffer.from(o.tag, "base64"),
     i = Buffer.from(o.data, "base64"),
     n = fa(e, a, { n: o.n, r: o.r, p: o.p }),
-    r = (0, M.createDecipheriv)("aes-256-gcm", n, t);
+    r = (0, M.createDecipheriv)("aes-256-gcm", n, t, { authTagLength: 16 });
   r.setAuthTag(s);
   let d;
   try {
     d = Buffer.concat([r.update(i), r.final()]).toString("utf8");
   } catch {
+    n.fill(0);
     throw new Error("Incorrect master password");
   }
   return { data: ka(d), key: n, salt: a };
@@ -1788,7 +1794,7 @@ function Ue(o, e) {
   let a = Buffer.from(o.iv, "base64"),
     t = Buffer.from(o.tag, "base64"),
     s = Buffer.from(o.data, "base64"),
-    i = (0, M.createDecipheriv)("aes-256-gcm", e, a);
+    i = (0, M.createDecipheriv)("aes-256-gcm", e, a, { authTagLength: 16 });
   i.setAuthTag(t);
   try {
     let n = Buffer.concat([i.update(s), i.final()]).toString("utf8");
@@ -1894,12 +1900,6 @@ function z(...o) {
 }
 var zt = 720 * 60 * 60 * 1e3,
   wa = "General";
-function Ct() {
-  return C.workspace.getConfiguration(f).inspect(b.vault)?.workspaceValue !==
-    void 0
-    ? C.ConfigurationTarget.Workspace
-    : C.ConfigurationTarget.Global;
-}
 function X(o) {
   let e = o.trim();
   if (e)
@@ -1960,10 +1960,27 @@ function We(o) {
     return;
   }
 }
+// SecretStorage is local to VS Code and is not included in Settings Sync.
+async function readSecretJson(context, key) {
+  try {
+    const value = await context.secrets.get(key);
+    return value === undefined ? undefined : JSON.parse(value);
+  } catch {
+    throw new Error("Cannot read local encrypted storage");
+  }
+}
+async function writeSecretJson(context, key, value) {
+  const serialized = JSON.stringify(value);
+  try {
+    await context.secrets.store(key, serialized);
+    if (await context.secrets.get(key) !== serialized) throw new Error();
+  } catch {
+    throw new Error("Cannot verify local encrypted storage write");
+  }
+}
 class EncryptedVault {
   constructor(e) {
     this.context = e;
-    this.encrypted = this.readEncrypted();
   }
   context;
   encrypted;
@@ -1977,6 +1994,7 @@ class EncryptedVault {
   onDidPersistEmitter = new C.EventEmitter();
   onDidPersist = this.onDidPersistEmitter.event;
   async initialise() {
+    this.encrypted = await this.readEncrypted();
     if (!this.encrypted) return;
     let e = await this.context.secrets.get(this.secretKeyId(this.encrypted));
     if (!e) return;
@@ -2005,8 +2023,8 @@ class EncryptedVault {
     if (e.length < 8)
       throw new Error("Choose a master password of at least 8 characters");
     let { encrypted: t, unlocked: s } = Ne(e, { version: 1, entries: [] });
+    try { await this.persist(t, false); } catch (error) { s.key.fill(0); throw error; }
     this.unlocked = s;
-    await this.persist(t);
     if (this.unlocked?.key !== s.key) return;
     if (a) {
       await this.context.secrets.store(this.secretKeyId(t), s.key.toString("base64"));
@@ -2015,11 +2033,17 @@ class EncryptedVault {
     this.rememberedHere = a;
     this.touch();
     this.onDidChangeEmitter.fire();
+    this.onDidPersistEmitter.fire({ encrypted: t, entryCount: this.activeEntryCount() });
   }
   async unlock(e, a) {
     if (!this.encrypted) throw new Error("There is no vault to unlock yet");
     const unlocked = ie(this.encrypted, e);
+    if (!this.encrypted || this.encrypted.salt !== unlocked.salt.toString("base64")) {
+      unlocked.key.fill(0);
+      throw new Error("The vault changed while unlocking");
+    }
     const keyId = this.secretKeyId(this.encrypted);
+    this.unlocked?.key.fill(0);
     this.unlocked = { ...unlocked, data: ke(unlocked.data) };
     if (a) {
       await this.context.secrets.store(keyId, unlocked.key.toString("base64"));
@@ -2064,9 +2088,13 @@ class EncryptedVault {
     }
 
     const { encrypted, unlocked } = Ne(a, this.unlocked.data);
+    try { await this.persist(encrypted, false); } catch (error) { unlocked.key.fill(0); throw error; }
+    if (this.unlocked?.key !== previousKey || this.encrypted !== encrypted) {
+      unlocked.key.fill(0);
+      return;
+    }
     previousKey.fill(0);
     this.unlocked = unlocked;
-    await this.persist(encrypted);
     await this.context.secrets.delete(previousKeyId);
     if (this.unlocked?.key !== unlocked.key) return;
     if (remember) {
@@ -2079,6 +2107,7 @@ class EncryptedVault {
     this.rememberedHere = remember;
     this.touch();
     this.onDidChangeEmitter.fire();
+    this.onDidPersistEmitter.fire({ encrypted, entryCount: this.activeEntryCount() });
     E("Master password changed");
   }
   async saveEntries(e) {
@@ -2234,16 +2263,20 @@ class EncryptedVault {
     }
   }
   async restoreFrom(e, a) {
-    let t = ie(e, a);
-    (this.encrypted &&
-      (await this.context.secrets.delete(this.secretKeyId(this.encrypted))),
-      this.unlocked?.key.fill(0),
-      (this.unlocked = { ...t, data: ke(t.data) }),
-      (this.rememberedHere = !1),
-      await this.persist(e),
-      this.touch(),
-      this.onDidChangeEmitter.fire(),
-      E("Vault restored from a backup"));
+    const previous = this.encrypted;
+    const restored = ie(e, a);
+    const { encrypted, unlocked } = Ne(a, restored.data);
+    restored.key.fill(0);
+    try { await this.persist(encrypted, false); } catch (error) { unlocked.key.fill(0); throw error; }
+    if (previous) await this.context.secrets.delete(this.secretKeyId(previous));
+    if (this.encrypted !== encrypted) { unlocked.key.fill(0); return; }
+    this.unlocked?.key.fill(0);
+    this.unlocked = { ...unlocked, data: ke(unlocked.data) };
+    this.rememberedHere = false;
+    this.touch();
+    this.onDidChangeEmitter.fire();
+    this.onDidPersistEmitter.fire({ encrypted, entryCount: this.activeEntryCount() });
+    E("Vault restored from a backup");
   }
   touch() {
     if (
@@ -2262,24 +2295,23 @@ class EncryptedVault {
         e * 60 * 1e3,
       ));
   }
-  async reloadFromSettings() {
+  async reloadFromStorage() {
     const previousVault = this.encrypted;
-    const incomingVault = this.readEncrypted();
+    const incomingVault = await this.readEncrypted();
+    if (incomingVault && va(incomingVault) === this.lastWrittenSignature) return;
     this.encrypted = incomingVault;
 
     if (previousVault && previousVault.salt !== incomingVault?.salt) {
       await this.lock(previousVault);
       return;
     }
-    if (incomingVault && va(incomingVault) === this.lastWrittenSignature) return;
-
     if (!this.unlocked) {
       this.onDidChangeEmitter.fire();
       return;
     }
     const data = incomingVault && Ue(incomingVault, this.unlocked.key);
     if (!data) {
-      E("Synced vault could not be opened with the current key; locking");
+      E("Local vault could not be opened with the current key; locking");
       await this.lock();
       return;
     }
@@ -2374,7 +2406,7 @@ class EncryptedVault {
       t = e.data.entries.filter((s) => !s.deletedAt || s.deletedAt >= a);
     t.length !== e.data.entries.length &&
       ((e.data = { ...e.data, entries: t }),
-      this.persist(j(e.data, e.key, e.salt)));
+      this.persist(j(e.data, e.key, e.salt)).catch(() => z("Failed to save expired trash cleanup")));
   }
   readSettings() {
     let e = C.workspace.getConfiguration(f);
@@ -2382,18 +2414,39 @@ class EncryptedVault {
       autoLockMinutes: e.get(b.autoLockMinutes, 15),
     };
   }
-  readEncrypted() {
-    let e = C.workspace.getConfiguration(f).get(b.vault);
-    return Q(e) ? e : void 0;
+  async readEncrypted() {
+    const value = await readSecretJson(this.context, vaultStorageKey);
+    if (value !== undefined && !Q(value)) throw new Error("The stored vault is unsupported; it was preserved without modification");
+    return value;
   }
-  async persist(e) {
-    ((this.lastWrittenSignature = va(e)),
-      (this.encrypted = e),
-      await C.workspace.getConfiguration(f).update(b.vault, e, Ct()),
-      this.onDidPersistEmitter.fire({
-        encrypted: e,
-        entryCount: this.activeEntryCount(),
-      }));
+  pendingWrite = Promise.resolve();
+  async persist(e, emit = true) {
+    const expected = this.encrypted;
+    const action = this.pendingWrite.then(async () => {
+      try {
+        const current = await this.readEncrypted();
+        if (expected !== this.encrypted && (!expected || expected.salt !== this.encrypted?.salt || e.salt !== expected.salt)) {
+          throw new Error("The local vault changed; reload before saving");
+        }
+        if ((current && va(current)) !== (this.encrypted && va(this.encrypted))) {
+          throw new Error("The local vault changed; reload before saving");
+        }
+        this.lastWrittenSignature = va(e);
+        await writeSecretJson(this.context, vaultStorageKey, e);
+      } catch (error) {
+        this.lastWrittenSignature = undefined;
+        // Restore the last durable state on an ordinary failed edit.
+        if (this.encrypted && this.unlocked) {
+          const data = Ue(this.encrypted, this.unlocked.key);
+          if (data) this.unlocked.data = ke(data);
+        }
+        throw error;
+      }
+      this.encrypted = e;
+      if (emit) this.onDidPersistEmitter.fire({ encrypted: e, entryCount: this.activeEntryCount() });
+    });
+    this.pendingWrite = action.catch(() => {});
+    return action;
   }
   activeEntryCount() {
     return this.unlocked
@@ -2405,7 +2458,7 @@ class EncryptedVault {
   }
 }
 function va(o) {
-  return `${o.salt}|${o.iv}|${o.data}`;
+  return JSON.stringify([o.v, o.kdf, o.salt, o.n, o.r, o.p, o.iv, o.data, o.tag]);
 }
 function xa(o) {
   return [
@@ -2529,7 +2582,7 @@ function ke(o) {
   return { ...o, entries: o.entries.map(Sa) };
 }
 var we = D(require("vscode"));
-var Je = `${f}.backups`,
+var localBackupKey = `${f}.localBackups`,
   Pa = 10;
 function $t(o) {
   if (typeof o != "object" || o === null) return !1;
@@ -2544,16 +2597,17 @@ function $t(o) {
 var ye = class {
   constructor(e) {
     this.context = e;
-    this.context.globalState.setKeysForSync([Je]);
+    this.context.globalState.setKeysForSync([]);
   }
   context;
   onDidChangeEmitter = new we.EventEmitter();
   onDidChange = this.onDidChangeEmitter.event;
+  records = [];
+  async initialise() {
+    await this.reloadFromStorage();
+  }
   list() {
-    let e = this.context.globalState.get(Je);
-    return Array.isArray(e)
-      ? e.filter($t).sort((a, t) => t.takenAt - a.takenAt)
-      : [];
+    return [...this.records].sort((a, t) => t.takenAt - a.takenAt);
   }
   get(e) {
     return this.list().find((a) => a.id === e);
@@ -2561,16 +2615,13 @@ var ye = class {
   async add(e, a) {
     if (this.maxCount() === 0) return;
     let t = { id: q(), takenAt: Date.now(), vault: e, entryCount: a };
-    await this.write([t, ...this.list()]);
+    await this.write((records) => [t, ...records]);
   }
   async remove(e) {
-    let a = this.list(),
-      t = a.filter((s) => s.id !== e);
-    t.length !== a.length && (await this.write(t));
+    await this.write((records) => records.filter((s) => s.id !== e));
   }
   async prune() {
-    let e = this.list();
-    e.length <= this.maxCount() || (await this.write(e));
+    await this.write((records) => records);
   }
   dispose() {
     this.onDidChangeEmitter.dispose();
@@ -2579,9 +2630,26 @@ var ye = class {
     let e = we.workspace.getConfiguration(f).get(b.backupCount, Pa);
     return Number.isFinite(e) && e >= 0 ? Math.floor(e) : Pa;
   }
-  async write(e) {
-    (await this.context.globalState.update(Je, e.slice(0, this.maxCount())),
-      this.onDidChangeEmitter.fire());
+  pendingWrite = Promise.resolve();
+  async reloadFromStorage() {
+    const records = await readSecretJson(this.context, localBackupKey);
+    if (records !== undefined && (!Array.isArray(records) || !records.every($t))) {
+      throw new Error("Stored backups use an unsupported format; they were preserved without modification");
+    }
+    this.records = records ?? [];
+    this.onDidChangeEmitter.fire();
+  }
+  async write(update) {
+    const action = this.pendingWrite.then(async () => {
+      // Read the most recent local backups to retain writes from other windows.
+      await this.reloadFromStorage();
+      const next = update(this.list()).slice(0, this.maxCount());
+      await writeSecretJson(this.context, localBackupKey, next);
+      this.records = next;
+      this.onDidChangeEmitter.fire();
+    });
+    this.pendingWrite = action.catch(() => {});
+    return action;
   }
 };
 var l = D(require("vscode")),
@@ -3271,7 +3339,7 @@ var de = class {
         {
           modal: !0,
           detail:
-            "It will be removed from your vault on every machine and cannot be recovered.",
+            "It will be removed from your vault on this device and cannot be recovered.",
         },
         "Delete",
       )) !== "Delete"
@@ -3296,7 +3364,7 @@ var de = class {
         {
           modal: !0,
           detail:
-            "They will be removed from your vault on every machine and cannot be recovered.",
+            "They will be removed from your vault on this device and cannot be recovered.",
         },
         "Empty Trash",
       )) === "Empty Trash"
@@ -3489,7 +3557,7 @@ var le = class {
         {
           modal: !0,
           detail:
-            "It is removed from the backup history on every machine. Your current vault is not affected.",
+            "It is removed from the backup history on this device. Your current vault is not affected.",
         },
         "Delete",
       )) !== "Delete"
@@ -3550,7 +3618,8 @@ async function ao(o) {
     n = new ae(o.extensionUri, e),
     r = new de(e),
     d = new le(e, a);
-  (await e.initialise(),
+  (await a.initialise(),
+    await e.initialise(),
     o.subscriptions.push(
       e,
       { dispose: () => a.dispose() },
@@ -3589,16 +3658,20 @@ async function ao(o) {
       y.commands.registerCommand(`${A}.exportBackup`, (c) => d.exportBackup(c)),
       y.commands.registerCommand(`${A}.deleteBackup`, (c) => d.delete(c)),
       y.commands.registerCommand(`${A}.openSettings`, () => n.openSettings()),
+      o.secrets.onDidChange(({ key }) => {
+        if (key === vaultStorageKey) {
+          e.reloadFromStorage().catch(() => z("Failed to reload the encrypted local vault"));
+        } else if (key === localBackupKey) {
+          a.reloadFromStorage().catch(() => z("Failed to reload encrypted local backups"));
+        }
+      }),
       y.workspace.onDidChangeConfiguration((c) => {
-        c.affectsConfiguration(f) &&
-          (c.affectsConfiguration(`${f}.${b.vault}`)
-            ? e.reloadFromSettings().catch((error) =>
-                z("Failed to reload the synced vault or clear its previous key", error),
-              )
-            : (e.touch(),
-              c.affectsConfiguration(`${f}.${b.backupCount}`) &&
-                a.prune().catch((h) => z("Failed to prune backups", h))),
-          n.postState());
+        if (!c.affectsConfiguration(f)) return;
+        e.touch();
+        if (c.affectsConfiguration(`${f}.${b.backupCount}`)) {
+          a.prune().catch(() => z("Failed to prune backups"));
+        }
+        n.postState();
       }),
     ),
     ne(),
