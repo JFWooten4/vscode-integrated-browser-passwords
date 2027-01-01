@@ -49,7 +49,7 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
   const vscode = {
     EventEmitter,
     ConfigurationTarget: { Global: 1, Workspace: 2 },
-    Uri: { joinPath: path.join },
+    Uri: { joinPath: path.posix.join },
     workspace: {
       getConfiguration(namespace) {
         assert.equal(namespace, "reconstructedBrowserPasswords");
