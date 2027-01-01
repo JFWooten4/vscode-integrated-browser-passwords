@@ -178,17 +178,17 @@ test("the activated extension creates, locks and reopens an isolated vault", asy
 });
 
 
-function fixture(data = { version: 1, entries: [{ id: "entry", name: "Synthetic", password: "fixture-password" }], folders: ["Synthetic folder"] }) {
+function fixture(data = { version: 1, entries: [{ id: "entry", name: "Synthetic", password: "fixture-password" }], folders: ["Synthetic folder"] }, n = 131072) {
   const password = "synthetic master passphrase";
   const salt = crypto.randomBytes(16);
   const iv = crypto.randomBytes(12);
-  const key = crypto.scryptSync(password.normalize("NFKC"), salt, 32, { N: 16384, r: 8, p: 1 });
+  const key = crypto.scryptSync(password.normalize("NFKC"), salt, 32, { N: n, r: 8, p: 1, maxmem: 160 * 1024 * 1024 });
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
   return {
     password, key: key.toString("base64"), data,
     encrypted: {
-      v: 1, kdf: "scrypt", salt: salt.toString("base64"), n: 16384, r: 8, p: 1,
+      v: 1, kdf: "scrypt", salt: salt.toString("base64"), n, r: 8, p: 1,
       iv: iv.toString("base64"), data: ciphertext.toString("base64"), tag: cipher.getAuthTag().toString("base64"),
     },
   };
@@ -255,109 +255,102 @@ function setupStorageTest() {
   };
 }
 
-test("legacy settings migrate only after verified durable storage, upgrade on unlock, and reopen", async (t) => {
+
+test("legacy settings, synced backups, and remembered keys remain untouched", async (t) => {
+  const { encrypted, password, key } = fixture(undefined, 16384);
+  const env = setupStorageTest();
+  const oldKeyId = `reconstructedBrowserPasswords.vaultKey:${encrypted.salt}`;
+  const oldBackups = [{ id: "old", takenAt: 1, entryCount: 1, vault: encrypted }];
+  env.settings.set("vault", encrypted);
+  env.globalState.set(LEGACY_BACKUPS, oldBackups);
+  env.secrets.set(oldKeyId, key);
+  const vault = env.create();
+  const backups = env.backups();
+  t.after(() => vault.dispose());
+  t.after(() => backups.dispose());
+  await vault.initialise();
+  await backups.initialise();
+  assert.equal(vault.status(), "setup");
+  assert.equal(backups.list().length, 0);
+  assert.equal(vault.canRestore(encrypted, password), false);
+  await assert.rejects(vault.restoreFrom(encrypted, password), /Unrecognised/);
+  env.failWrite(true);
+  await assert.rejects(vault.createVault(password, false), /storage write/);
+  assert.equal(vault.status(), "setup");
+  env.failWrite(false);
+  await vault.createVault(password, false);
+  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 131072);
+  assert.equal(vault.getState().entries.length, 0);
+  assert.equal(env.settings.get("vault"), encrypted);
+  assert.equal(env.globalState.get(LEGACY_BACKUPS), oldBackups);
+  assert.equal(env.secrets.get(oldKeyId), key);
+});
+
+test("unsupported local vault or backup is rejected rather than overwritten", async (t) => {
+  const env = setupStorageTest();
+  const old = fixture(undefined, 16384).encrypted;
+  const vault = env.create();
+  const backups = env.backups();
+  t.after(() => vault.dispose());
+  t.after(() => backups.dispose());
+  env.secrets.set(VAULT, JSON.stringify(old));
+  env.secrets.set(BACKUPS, JSON.stringify([{ id: "old", takenAt: 1, entryCount: 1, vault: old }]));
+  await assert.rejects(vault.initialise(), /unsupported/);
+  await assert.rejects(backups.initialise(), /unsupported/);
+  await assert.rejects(vault.createVault("synthetic new passphrase", false), /unsupported/);
+  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), old);
+  assert.equal(JSON.parse(env.secrets.get(BACKUPS))[0].vault.n, 16384);
+  env.secrets.set(VAULT, JSON.stringify({ ...old, n: 2 ** 30 }));
+  await assert.rejects(vault.initialise(), /unsupported/);
+  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 2 ** 30);
+});
+
+test("new backups restore with the correct password and are retained on failure", async (t) => {
   const { encrypted, password, data } = fixture();
   const env = setupStorageTest();
-  env.settings.set("vault", encrypted);
+  const backups = env.backups();
   const vault = env.create();
+  t.after(() => backups.dispose());
   t.after(() => vault.dispose());
-  env.failWrite(true);
-  await assert.rejects(vault.initialise(), /storage write/);
-  assert.equal(env.settings.get("vault"), encrypted);
-  env.failWrite(false);
-  env.failReadback(true);
-  await assert.rejects(vault.initialise(), /storage write/);
-  assert.equal(env.settings.get("vault"), encrypted);
-  env.failReadback(false);
-  env.failCleanup(true);
-  await assert.rejects(vault.initialise(), /cleanup failure/);
-  assert.equal(env.settings.get("vault"), encrypted);
-  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), encrypted);
-  env.failCleanup(false);
+  await backups.initialise();
   await vault.initialise();
-  assert.equal(env.settings.has("vault"), false);
-  assert.equal(vault.status(), "locked");
-  await assert.rejects(vault.unlock("wrong password", false), /Incorrect/);
-  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), encrypted);
+  await backups.add(encrypted, 1);
+  const savedBackup = backups.list()[0].vault;
+  assert.equal(vault.canRestore(savedBackup, "wrong"), false);
+  await assert.rejects(vault.restoreFrom(savedBackup, "wrong"), /Incorrect/);
+  assert.equal(vault.status(), "setup");
   env.failWrite(true);
-  await assert.rejects(vault.unlock(password, false), /storage write/);
-  assert.equal(vault.status(), "locked");
-  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), encrypted);
+  await assert.rejects(vault.restoreFrom(savedBackup, password), /storage write/);
+  assert.equal(vault.status(), "setup");
   env.failWrite(false);
-  await vault.unlock(password, false);
-  const upgraded = JSON.parse(env.secrets.get(VAULT));
-  assert.equal(upgraded.n, 131072);
-  assert.notEqual(upgraded.salt, encrypted.salt);
+  await vault.restoreFrom(savedBackup, password);
   assert.equal(vault.getState().entries[0].password, data.entries[0].password);
+  assert.equal(vault.getState().folders[0], data.folders[0]);
+  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 131072);
   await vault.lock();
   const reopened = env.create();
   t.after(() => reopened.dispose());
   await reopened.initialise();
   await reopened.unlock(password, false);
   assert.equal(reopened.getState().entries[0].password, data.entries[0].password);
-  assert.equal(reopened.getState().folders[0], data.folders[0]);
 });
 
-test("conflicting vaults and malformed input are retained", async (t) => {
+test("a failed readback cannot cause a durable vault to be overwritten", async (t) => {
   const env = setupStorageTest();
-  const local = fixture().encrypted;
-  const legacy = fixture().encrypted;
-  env.settings.set("vault", legacy);
-  env.secrets.set(VAULT, JSON.stringify(local));
-  const vault = env.create();
-  t.after(() => vault.dispose());
-  await assert.rejects(vault.initialise(), /both were preserved/);
-  assert.equal(env.settings.get("vault"), legacy);
-  assert.deepEqual(JSON.parse(env.secrets.get(VAULT)), local);
-  env.secrets.delete(VAULT);
-  env.settings.set("vault", { ...legacy, n: 2 ** 30 });
-  await assert.rejects(vault.initialise(), /unrecognised/);
-  assert.ok(env.settings.has("vault"));
-});
-
-test("a remembered legacy key remains usable without relabeling its KDF; explicit unlock upgrades", async (t) => {
-  const { encrypted, key, password } = fixture();
-  const env = setupStorageTest();
-  env.settings.set("vault", encrypted);
-  const keyId = `reconstructedBrowserPasswords.vaultKey:${encrypted.salt}`;
-  env.secrets.set(keyId, key);
   const vault = env.create();
   t.after(() => vault.dispose());
   await vault.initialise();
-  assert.equal(vault.status(), "unlocked");
-  await vault.saveEntries([{ id: "second", name: "Synthetic addition" }]);
-  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 16384);
-  await vault.lock();
-  await vault.unlock(password, true);
-  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 131072);
-  assert.equal(env.secrets.has(keyId), false);
-  assert.equal(vault.getState().entries[0].id, "second");
-});
-
-test("backup migration retains encrypted history, fails safely, and restores old-format backups", async (t) => {
-  const { encrypted, password } = fixture();
-  const env = setupStorageTest();
-  const original = [{ id: "backup", takenAt: 1, entryCount: 1, vault: encrypted }];
-  env.globalState.set(LEGACY_BACKUPS, original);
-  const backups = env.backups();
-  t.after(() => backups.dispose());
-  env.failWrite(true);
-  await assert.rejects(backups.initialise(), /storage write/);
-  assert.equal(env.globalState.get(LEGACY_BACKUPS), original);
-  env.failWrite(false);
-  env.failCleanup(true);
-  await assert.rejects(backups.initialise(), /cleanup failure/);
-  assert.equal(env.globalState.get(LEGACY_BACKUPS), original);
-  env.failCleanup(false);
-  await backups.initialise();
-  assert.equal(env.globalState.has(LEGACY_BACKUPS), false);
-  assert.deepEqual(JSON.parse(env.secrets.get(BACKUPS)), original);
-  const vault = env.create();
-  t.after(() => vault.dispose());
-  await vault.initialise();
-  await vault.restoreFrom(backups.get("backup").vault, password);
-  assert.equal(JSON.parse(env.secrets.get(VAULT)).n, 131072);
-  assert.equal(vault.getState().entries[0].id, "entry");
+  env.failReadback(true);
+  await assert.rejects(vault.createVault("synthetic test passphrase", false), /storage write/);
+  const saved = env.secrets.get(VAULT);
+  env.failReadback(false);
+  await assert.rejects(vault.createVault("different test passphrase", false), /changed/);
+  assert.equal(env.secrets.get(VAULT), saved);
+  const reopened = env.create();
+  t.after(() => reopened.dispose());
+  await reopened.initialise();
+  await reopened.unlock("synthetic test passphrase", false);
+  assert.equal(reopened.status(), "unlocked");
 });
 
 test("a storage failure during rotation or restore does not discard the previous vault", async (t) => {
@@ -450,14 +443,14 @@ test("the legacy vault setting is deprecated, explicitly ignored by sync, and ne
   const property = manifest.contributes.configuration.properties["reconstructedBrowserPasswords.vault"];
   assert.equal(property.ignoreSync, true);
   assert.ok(property.deprecationMessage);
-  assert.equal([...bundle.matchAll(/\.update\(b\.vault,\s*([^,]+),/g)].map((match) => match[1].trim()).join(","), "undefined");
+  assert.equal([...bundle.matchAll(/\.update\(b\.vault,\s*([^,]+),/g)].length, 0);
 });
 
 test("vault and backup storage cannot fall back to syncing or persist ciphertext in legacy settings", () => {
   const settingWrites = [...bundle.matchAll(/\.update\(b\.vault,\s*([^,]+),/g)];
-  assert.deepEqual(settingWrites.map((match) => match[1].trim()), ["undefined"]);
+  assert.equal(settingWrites.length, 0);
   const globalStateWrites = [...bundle.matchAll(/\.globalState\.update\(([^,]+),\s*([^,)]+)/g)];
-  assert.deepEqual(globalStateWrites.map((match) => [match[1].trim(), match[2].trim()]), [["Je", "undefined"]]);
+  assert.equal(globalStateWrites.length, 0);
   const syncRegistrations = [...bundle.matchAll(/\.setKeysForSync\(([^)]*)\)/g)];
   assert.deepEqual(syncRegistrations.map((match) => match[1].trim()), ["[]"]);
   assert.match(bundle, /writeSecretJson\(this\.context, vaultStorageKey, e\)/);

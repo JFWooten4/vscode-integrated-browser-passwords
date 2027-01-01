@@ -289,10 +289,10 @@
         "reconstructedBrowserPasswords.vault": {
           "type": "object",
           "default": {},
-          "markdownDescription": "Legacy encrypted vault used only to migrate to local SecretStorage. Do not edit or sync this value.",
+          "markdownDescription": "Deprecated legacy encrypted vault from older versions. This version neither reads nor writes it.",
           "scope": "application",
           "ignoreSync": true,
-          "deprecationMessage": "Vault storage is now local. This legacy setting is removed after successful migration.",
+          "deprecationMessage": "Vault storage is now local. Earlier vaults cannot be imported by this version; the legacy setting is left untouched.",
           "additionalProperties": true
         },
         "reconstructedBrowserPasswords.autoLockMinutes": {

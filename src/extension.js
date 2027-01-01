@@ -1696,7 +1696,6 @@ module.exports = Ya(oo);
 var y = D(require("vscode"));
 var f = "reconstructedBrowserPasswords",
   b = {
-    vault: "vault",
     autoLockMinutes: "autoLockMinutes",
     backupCount: "backupCount",
   },
@@ -1708,7 +1707,6 @@ var C = D(require("vscode")),
   He = D(Be());
 var M = require("node:crypto"),
   Y = { n: 131072, r: 8, p: 1 },
-  legacyKdf = { n: 16384, r: 8, p: 1 },
   vaultStorageKey = `${f}.localVault`,
   yt = 32,
   wt = 16,
@@ -1723,7 +1721,7 @@ function Q(o) {
     typeof e.iv == "string" &&
     typeof e.data == "string" &&
     typeof e.tag == "string" &&
-    (e.n === Y.n || e.n === legacyKdf.n) &&
+    e.n === Y.n &&
     e.r === Y.r &&
     e.p === Y.p &&
     Buffer.from(e.salt, "base64").length === wt &&
@@ -1739,7 +1737,7 @@ function fa(o, e, a) {
     maxmem: 160 * 1024 * 1024,
   });
 }
-function j(o, e, a, parameters = Y) {
+function j(o, e, a) {
   let t = (0, M.randomBytes)(vt),
     s = (0, M.createCipheriv)("aes-256-gcm", e, t),
     i = Buffer.from(JSON.stringify(o), "utf8"),
@@ -1749,9 +1747,9 @@ function j(o, e, a, parameters = Y) {
     v: 1,
     kdf: "scrypt",
     salt: a.toString("base64"),
-    n: parameters.n,
-    r: parameters.r,
-    p: parameters.p,
+    n: Y.n,
+    r: Y.r,
+    p: Y.p,
     iv: t.toString("base64"),
     data: n.toString("base64"),
     tag: r.toString("base64"),
@@ -1760,7 +1758,7 @@ function j(o, e, a, parameters = Y) {
 function Ne(o, e) {
   let a = (0, M.randomBytes)(wt),
     t = fa(o, a, Y);
-  return { encrypted: j(e, t, a), unlocked: { data: e, key: t, salt: a, params: Y } };
+  return { encrypted: j(e, t, a), unlocked: { data: e, key: t, salt: a } };
 }
 function ka(o) {
   let e;
@@ -1790,7 +1788,7 @@ function ie(o, e) {
     n.fill(0);
     throw new Error("Incorrect master password");
   }
-  return { data: ka(d), key: n, salt: a, params: { n: o.n, r: o.r, p: o.p } };
+  return { data: ka(d), key: n, salt: a };
 }
 function Ue(o, e) {
   let a = Buffer.from(o.iv, "base64"),
@@ -1996,7 +1994,7 @@ class EncryptedVault {
   onDidPersistEmitter = new C.EventEmitter();
   onDidPersist = this.onDidPersistEmitter.event;
   async initialise() {
-    this.encrypted = await this.migrateEncrypted();
+    this.encrypted = await this.readEncrypted();
     if (!this.encrypted) return;
     let e = await this.context.secrets.get(this.secretKeyId(this.encrypted));
     if (!e) return;
@@ -2007,7 +2005,6 @@ class EncryptedVault {
           data: ke(t),
           key: a,
           salt: Buffer.from(this.encrypted.salt, "base64"),
-          params: { n: this.encrypted.n, r: this.encrypted.r, p: this.encrypted.p },
         }),
         (this.rememberedHere = !0),
         this.touch(),
@@ -2040,21 +2037,7 @@ class EncryptedVault {
   }
   async unlock(e, a) {
     if (!this.encrypted) throw new Error("There is no vault to unlock yet");
-    const previous = this.encrypted;
-    let unlocked = ie(previous, e);
-    if (previous.n !== Y.n) {
-      const upgraded = Ne(e, unlocked.data);
-      try {
-        await this.persist(upgraded.encrypted, false);
-      } catch (error) {
-        upgraded.unlocked.key.fill(0);
-        unlocked.key.fill(0);
-        throw error;
-      }
-      unlocked.key.fill(0);
-      unlocked = upgraded.unlocked;
-      await this.context.secrets.delete(this.secretKeyId(previous));
-    }
+    const unlocked = ie(this.encrypted, e);
     if (!this.encrypted || this.encrypted.salt !== unlocked.salt.toString("base64")) {
       unlocked.key.fill(0);
       throw new Error("The vault changed while unlocking");
@@ -2072,7 +2055,6 @@ class EncryptedVault {
     this.touch();
     this.pruneExpiredTrash();
     this.onDidChangeEmitter.fire();
-    if (previous.n !== Y.n) this.onDidPersistEmitter.fire({ encrypted: this.encrypted, entryCount: this.activeEntryCount() });
   }
   async lock(vaultToForget = this.encrypted) {
     const wasUnlocked = this.unlocked !== undefined;
@@ -2132,7 +2114,7 @@ class EncryptedVault {
     let a = this.unlocked;
     if (!a) throw new Error("Unlock the vault before saving changes");
     ((a.data = { ...a.data, entries: e.map(Ca) }),
-      await this.persist(j(a.data, a.key, a.salt, a.params)),
+      await this.persist(j(a.data, a.key, a.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2151,7 +2133,7 @@ class EncryptedVault {
     return i.length === 0
       ? { added: 0, skipped: e.length }
       : ((a.data = { ...a.data, entries: [...t, ...i] }),
-        await this.persist(j(a.data, a.key, a.salt, a.params)),
+        await this.persist(j(a.data, a.key, a.salt)),
         this.touch(),
         this.onDidChangeEmitter.fire(),
         { added: i.length, skipped: e.length - i.length });
@@ -2176,7 +2158,7 @@ class EncryptedVault {
           return (delete i.deletedAt, i);
         }),
       }),
-      await this.persist(j(a.data, a.key, a.salt, a.params)),
+      await this.persist(j(a.data, a.key, a.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2186,7 +2168,7 @@ class EncryptedVault {
     let t = a.data.entries.filter((s) => s.id !== e);
     t.length !== a.data.entries.length &&
       ((a.data = { ...a.data, entries: t }),
-      await this.persist(j(a.data, a.key, a.salt, a.params)),
+      await this.persist(j(a.data, a.key, a.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2196,7 +2178,7 @@ class EncryptedVault {
     let a = e.data.entries.filter((t) => !t.deletedAt);
     a.length !== e.data.entries.length &&
       ((e.data = { ...e.data, entries: a }),
-      await this.persist(j(e.data, e.key, e.salt, e.params)),
+      await this.persist(j(e.data, e.key, e.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2208,7 +2190,7 @@ class EncryptedVault {
     let s = a.data.folders ?? [],
       i = za(t).filter((n) => !s.includes(n));
     ((a.data = { ...a.data, folders: [...s, ...i] }),
-      await this.persist(j(a.data, a.key, a.salt, a.params)),
+      await this.persist(j(a.data, a.key, a.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2228,7 +2210,7 @@ class EncryptedVault {
           : c,
       );
     ((t.data = { ...t.data, entries: d, folders: r }),
-      await this.persist(j(t.data, t.key, t.salt, t.params)),
+      await this.persist(j(t.data, t.key, t.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2244,7 +2226,7 @@ class EncryptedVault {
         return (delete d.folder, d);
       });
     ((a.data = { ...a.data, entries: n, folders: i }),
-      await this.persist(j(a.data, a.key, a.salt, a.params)),
+      await this.persist(j(a.data, a.key, a.salt)),
       this.touch(),
       this.onDidChangeEmitter.fire());
   }
@@ -2256,7 +2238,7 @@ class EncryptedVault {
       if ((a.data.folders ?? []).includes(t))
         throw new Error(`A folder named "${t}" already exists`);
       ((a.data = { ...a.data, generalName: t === wa ? void 0 : t }),
-        await this.persist(j(a.data, a.key, a.salt, a.params)),
+        await this.persist(j(a.data, a.key, a.salt)),
         this.touch(),
         this.onDidChangeEmitter.fire());
     }
@@ -2372,7 +2354,7 @@ class EncryptedVault {
     !s ||
       !s.fields ||
       ((s.fields = s.fields.filter((i) => i.id !== a)),
-      await this.persist(j(t.data, t.key, t.salt, t.params)),
+      await this.persist(j(t.data, t.key, t.salt)),
       this.onDidChangeEmitter.fire());
   }
   dispose() {
@@ -2424,7 +2406,7 @@ class EncryptedVault {
       t = e.data.entries.filter((s) => !s.deletedAt || s.deletedAt >= a);
     t.length !== e.data.entries.length &&
       ((e.data = { ...e.data, entries: t }),
-      this.persist(j(e.data, e.key, e.salt, e.params)).catch(() => z("Failed to save expired trash cleanup")));
+      this.persist(j(e.data, e.key, e.salt)).catch(() => z("Failed to save expired trash cleanup")));
   }
   readSettings() {
     let e = C.workspace.getConfiguration(f);
@@ -2434,28 +2416,8 @@ class EncryptedVault {
   }
   async readEncrypted() {
     const value = await readSecretJson(this.context, vaultStorageKey);
-    if (value !== undefined && !Q(value)) throw new Error("Local vault format is unrecognised");
+    if (value !== undefined && !Q(value)) throw new Error("The stored vault is unsupported; it was preserved without modification");
     return value;
-  }
-  async migrateEncrypted() {
-    const local = await this.readEncrypted();
-    const config = C.workspace.getConfiguration(f);
-    // Read only explicit settings, never workspace-controlled defaults.
-    const legacy = config.inspect(b.vault)?.globalValue;
-    if (legacy === undefined || (legacy && typeof legacy === "object" && !Array.isArray(legacy) && Object.keys(legacy).length === 0)) return local;
-    if (!Q(legacy)) throw new Error("Legacy vault format is unrecognised; no data was changed");
-    if (local && va(local) !== va(legacy)) {
-      throw new Error("Local vault differs from the legacy settings vault; both were preserved");
-    }
-    if (!local) await writeSecretJson(this.context, vaultStorageKey, legacy);
-    // Re-read before deleting to avoid erasing a newly synced value.
-    const current = config.inspect(b.vault)?.globalValue;
-    if (current && Q(current) && va(current) === va(legacy)) {
-      await config.update(b.vault, undefined, C.ConfigurationTarget.Global);
-    } else if (current !== undefined) {
-      throw new Error("Legacy settings changed during migration; both copies were preserved");
-    }
-    return local ?? legacy;
   }
   pendingWrite = Promise.resolve();
   async persist(e, emit = true) {
@@ -2620,8 +2582,7 @@ function ke(o) {
   return { ...o, entries: o.entries.map(Sa) };
 }
 var we = D(require("vscode"));
-var Je = `${f}.backups`,
-  localBackupKey = `${f}.localBackups`,
+var localBackupKey = `${f}.localBackups`,
   Pa = 10;
 function $t(o) {
   if (typeof o != "object" || o === null) return !1;
@@ -2643,30 +2604,7 @@ var ye = class {
   onDidChange = this.onDidChangeEmitter.event;
   records = [];
   async initialise() {
-    const local = await readSecretJson(this.context, localBackupKey);
-    const legacy = this.context.globalState.get(Je);
-    for (const records of [local, legacy]) {
-      if (records !== undefined && (!Array.isArray(records) || !records.every($t))) {
-        throw new Error("Backup format is unrecognised; no backups were removed");
-      }
-    }
-    const byId = new Map();
-    for (const record of [...(local ?? []), ...(legacy ?? [])]) {
-      const previous = byId.get(record.id);
-      if (previous && (va(previous.vault) !== va(record.vault) || previous.takenAt !== record.takenAt || previous.entryCount !== record.entryCount)) {
-        throw new Error("Local and legacy backups conflict; both were preserved");
-      }
-      byId.set(record.id, record);
-    }
-    this.records = [...byId.values()];
-    if (legacy !== undefined) {
-      await writeSecretJson(this.context, localBackupKey, this.records);
-      if (JSON.stringify(this.context.globalState.get(Je)) === JSON.stringify(legacy)) {
-        await this.context.globalState.update(Je, undefined);
-      } else {
-        throw new Error("Legacy backups changed during migration; both copies were preserved");
-      }
-    }
+    await this.reloadFromStorage();
   }
   list() {
     return [...this.records].sort((a, t) => t.takenAt - a.takenAt);
@@ -2696,7 +2634,7 @@ var ye = class {
   async reloadFromStorage() {
     const records = await readSecretJson(this.context, localBackupKey);
     if (records !== undefined && (!Array.isArray(records) || !records.every($t))) {
-      throw new Error("Backup format is unrecognised");
+      throw new Error("Stored backups use an unsupported format; they were preserved without modification");
     }
     this.records = records ?? [];
     this.onDidChangeEmitter.fire();
