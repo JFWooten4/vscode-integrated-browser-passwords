@@ -452,3 +452,14 @@ test("the legacy vault setting is deprecated, explicitly ignored by sync, and ne
   assert.ok(property.deprecationMessage);
   assert.equal([...bundle.matchAll(/\.update\(b\.vault,\s*([^,]+),/g)].map((match) => match[1].trim()).join(","), "undefined");
 });
+
+test("vault and backup storage cannot fall back to syncing or persist ciphertext in legacy settings", () => {
+  const settingWrites = [...bundle.matchAll(/\.update\(b\.vault,\s*([^,]+),/g)];
+  assert.deepEqual(settingWrites.map((match) => match[1].trim()), ["undefined"]);
+  const globalStateWrites = [...bundle.matchAll(/\.globalState\.update\(([^,]+),\s*([^,)]+)/g)];
+  assert.deepEqual(globalStateWrites.map((match) => [match[1].trim(), match[2].trim()]), [["Je", "undefined"]]);
+  const syncRegistrations = [...bundle.matchAll(/\.setKeysForSync\(([^)]*)\)/g)];
+  assert.deepEqual(syncRegistrations.map((match) => match[1].trim()), ["[]"]);
+  assert.match(bundle, /writeSecretJson\(this\.context, vaultStorageKey, e\)/);
+  assert.match(bundle, /writeSecretJson\(this\.context, localBackupKey, next\)/);
+});
